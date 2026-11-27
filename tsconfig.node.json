@@ -1,0 +1,14 @@
+{
+	"compilerOptions": {
+		"target": "ESNext",
+		"module": "NodeNext",
+		"lib": ["ESNext"],
+		"types": ["node"],
+		"allowImportingTsExtensions": true,
+		"strict": true,
+		"skipLibCheck": true,
+		"noEmit": true,
+		"tsBuildInfoFile": "./node_modules/.cache/tsconfig.node.tsbuildinfo"
+	},
+	"include": ["server/**/*.ts", "shared/**/*.ts", "tests/**/*.ts", "vite.config.ts"]
+}

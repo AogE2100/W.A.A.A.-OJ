@@ -1,0 +1,47 @@
+import { defineConfig } from "vite-plus";
+import vue from "@vitejs/plugin-vue";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("./", import.meta.url));
+export default defineConfig({
+	plugins: [vue()],
+	server: {
+		host: "127.0.0.1",
+		fs: {
+			allow: [
+				root + "index.html",
+				root + "src",
+				root + "shared/sample.ts",
+				root + "public",
+				root + "node_modules",
+			],
+		},
+		proxy: { "/api": "http://127.0.0.1:" + (process.env.PORT || "8080") },
+	},
+	test: { root, include: ["tests/**/*.test.ts"] },
+	build: { minify: "oxc" },
+	run: {
+		// Server processes, database writes and live sandbox runs must execute on every invocation.
+		cache: false,
+		tasks: {
+			start: "vpx ./server/web.ts",
+			worker: "vpx ./server/worker.ts",
+			admin: "vpx ./server/admin.ts",
+			"api:dev": "vpx --watch ./server/web.ts",
+			types: "vue-tsc --build",
+			acceptance: "vpx ./tests/acceptance.ts",
+			browser: "vpx ./tests/browser.ts",
+			verify: ["vp check", "vp run types", "vp test run", "vp build"],
+		},
+	},
+	lint: {
+		plugins: ["unicorn", "typescript", "oxc", "vue"],
+		options: { typeAware: true, typeCheck: true },
+	},
+	fmt: {
+		useTabs: true,
+		tabWidth: 4,
+		printWidth: 110,
+		ignorePatterns: ["pnpm-lock.yaml", "dist/**", "instance/**"],
+	},
+});
