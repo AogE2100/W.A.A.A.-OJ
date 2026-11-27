@@ -1,37 +1,150 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import type { Pages } from "../types/page.ts";
-defineProps<Pages["history"]>();
+
+const props = defineProps<Pages["history"]>();
+const date = new Intl.DateTimeFormat("zh-CN", { dateStyle: "long" });
+const clock = new Intl.DateTimeFormat("zh-CN", { timeStyle: "medium", hourCycle: "h23" });
+const days = computed(() => {
+	const groups = new Map<string, Pages["history"]["jobs"]>();
+	for (const job of props.jobs) {
+		const label = job.created ? date.format(new Date(job.created)) : "日期未知";
+		const rows = groups.get(label);
+		if (rows) rows.push(job);
+		else groups.set(label, [job]);
+	}
+	return groups;
+});
+const states: Record<string, string> = { queued: "排队中", running: "评测中", done: "已完成" };
 </script>
 
 <template>
-	<h1 class="section-bar">我的提交</h1>
-	<div class="sheet table-scroll">
-		<table>
-			<thead>
-				<tr>
-					<th>提交</th>
-					<th>题号</th>
-					<th>版本</th>
-					<th>时间（UTC）</th>
-					<th>状态</th>
-				</tr>
-			</thead>
-			<tbody>
-				<tr v-for="j in jobs" :key="j.id">
-					<td><a :href="'/jobs/' + j.id">#{{ j.id }}</a></td>
-					<td>P{{ j.problem }}</td>
-					<td>v{{ j.version }}</td>
-					<td>{{ j.created }}</td>
-					<td>
+	<header class="page-heading">
+		<h1>我的提交</h1>
+	</header>
+	<template v-if="jobs.length">
+		<h2 class="history-caption">提交记录</h2>
+		<div class="history-days">
+			<section v-for="[day, rows] in days" :key="day" class="history-day">
+				<h3>{{ day }}</h3>
+				<ul>
+					<li v-for="job in rows" :key="job.id">
+						<time v-if="job.created" :datetime="job.created">{{
+							clock.format(new Date(job.created))
+						}}</time>
+						<span v-else>—</span>
+						<div class="subject">
+							<a :href="'/p/' + job.problem">{{ job.title || "P" + job.problem }}</a>
+							<small v-if="job.title">P{{ job.problem }}</small>
+						</div>
 						<span
 							class="status"
-							:class="{ good: j.verdict === 'AC', bad: j.verdict && j.verdict !== 'AC' }"
-							>{{ j.verdict || j.state }}</span
+							:class="{ good: job.verdict === 'AC', bad: job.verdict && job.verdict !== 'AC' }"
 						>
-					</td>
-				</tr>
-			</tbody>
-		</table>
-		<p v-if="!jobs.length" class="empty">暂无提交记录 <a href="/">前往题库</a></p>
+							{{ job.verdict || states[job.state] || job.state }}
+						</span>
+						<a
+							class="detail"
+							:href="'/jobs/' + job.id"
+							:aria-label="'查看提交 #' + job.id + ' 的详情'"
+							>#{{ job.id }} ↗</a
+						>
+					</li>
+				</ul>
+			</section>
+		</div>
+	</template>
+	<div v-else class="history-empty">
+		<h2>暂无提交记录</h2>
+		<a href="/">前往题库</a>
 	</div>
 </template>
+
+<style scoped>
+.history-caption {
+	margin: 30px 0 0;
+	padding-bottom: 8px;
+	border-bottom: 2px solid var(--ink);
+}
+.history-days {
+	display: grid;
+	grid-template-columns: max-content minmax(0, 1fr);
+}
+.history-day {
+	display: grid;
+	grid-column: 1 / -1;
+	grid-template-columns: subgrid;
+	border-bottom: 1px solid var(--line);
+}
+.history-day h3 {
+	margin: 0;
+	padding: 16px 20px 8px 0;
+}
+.history-day ul {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	background: var(--paper);
+}
+.history-day li {
+	display: grid;
+	grid-template-columns: 5em minmax(0, 1fr) clamp(8.5em, 17%, 13em) 6em;
+	align-items: center;
+	gap: 12px;
+	padding: 11px 18px;
+	font-variant-numeric: tabular-nums;
+}
+.history-day li + li {
+	border-top: 1px solid var(--line);
+}
+.subject a {
+	font-weight: 650;
+	color: var(--ink);
+	text-decoration: none;
+	overflow-wrap: anywhere;
+}
+.subject a:hover {
+	text-decoration: underline;
+}
+.subject small {
+	display: block;
+	font-size: 13px;
+}
+.subject small,
+time {
+	color: var(--muted);
+}
+.status {
+	justify-self: start;
+}
+.detail {
+	justify-self: end;
+	font-size: 14px;
+}
+.history-empty {
+	padding: 36px 20px;
+	text-align: center;
+	background: var(--paper);
+}
+@media (max-width: 780px) {
+	.history-days {
+		grid-template-columns: 1fr;
+	}
+}
+@media (max-width: 600px) {
+	.history-day li {
+		grid-template-columns: minmax(0, 1fr) 6.75em;
+		gap: 6px 12px;
+		padding: 10px 12px;
+	}
+	.subject {
+		grid-area: 1 / 1;
+	}
+	.status {
+		grid-area: 1 / 2;
+	}
+	.history-day time {
+		font-size: 14px;
+	}
+}
+</style>

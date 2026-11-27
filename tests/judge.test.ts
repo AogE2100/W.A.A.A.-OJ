@@ -6,11 +6,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import type { Verdict } from "../server/sandbox.ts";
 process.env.OJ_HOME = mkdtempSync(path.join(os.tmpdir(), "waaa-unit-"));
 const { blank } = await import("../server/store.ts");
-const { verify } = await import("../server/judge.ts");
+const { verify, submit } = await import("../server/judge.ts");
 const { Sandbox } = await import("../server/sandbox.ts");
 afterAll(() => rmSync(process.env.OJ_HOME!, { recursive: true, force: true }));
 // Test doubles run only in this test process. They have no route to publishing.
-for (const status of ["CE", "SE", "RE", "TLE", "OLE"] as Verdict[]) {
+for (const status of ["CE", "JE", "RE", "TLE", "OLE"] as Verdict[]) {
 	test("预期 WA 的程序得到 " + status + " 时禁止发布", () => {
 		const d = blank();
 		d.zh = { title: "test", body: "test" };
@@ -41,3 +41,17 @@ for (const status of ["CE", "SE", "RE", "TLE", "OLE"] as Verdict[]) {
 		assert(report.rows.some((r) => r.program === "bad" && r.actual === status));
 	});
 }
+
+test("旧正式版本继续接受跨行的空白分词输出", () => {
+	const d = blank();
+	d.cases = { sample: { source: "upload", in: "", out: "1 2\n" } };
+	class LegacyBox extends Sandbox {
+		compile() {
+			return { status: "OK" as const, out: Buffer.from("binary"), detail: "" };
+		}
+		run() {
+			return { status: "OK" as const, out: Buffer.from("1\n2\n"), detail: "" };
+		}
+	}
+	assert.deepEqual(submit(new LegacyBox("unit"), d, "source"), { verdict: "AC" });
+});

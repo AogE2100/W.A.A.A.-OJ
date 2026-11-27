@@ -1,6 +1,16 @@
 import yauzl from "yauzl";
-import type { Draft, Point, Role } from "../shared/problem.ts";
-import { sampleLines, type SampleGrouping } from "../shared/sample.ts";
+import {
+	builtinCheckers,
+	isPointNumber,
+	acceptedSourceExtensions,
+	sourceLanguage,
+	problemLanguages,
+	type ProblemLanguage,
+	type Draft,
+	type Point,
+	type Role,
+} from "../shared/problem.ts";
+import { publicSamples, sampleLines, type PublicSample, type SampleGrouping } from "../shared/sample.ts";
 import { fields, reject } from "./store.ts";
 
 export const limit = 256 * 1024;
@@ -16,9 +26,43 @@ export function decode(buffer: Buffer) {
 		return reject("文件须为 UTF-8 且不超过 256 KiB");
 	}
 }
-function key(s: string) {
+export function namedSources(uploads: Express.Multer.File[], language: ProblemLanguage, entry?: string) {
+	const extensions = {
+		cpp: ["cpp", "cc", "cxx", "c", "h", "hh", "hpp", "hxx"],
+		c: ["c", "h"],
+		java: ["java"],
+		kotlin: ["kt"],
+		python3: ["py"],
+	};
+	const seen = new Set<string>();
+	if (uploads.length > 10) reject("每次最多提交 10 个源文件");
+	const files = uploads.map((file) => {
+		const name = file.originalname;
+		const extension = name.split(".").at(-1)!;
+		if (
+			!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,95}$/.test(name) ||
+			!name.includes(".") ||
+			!extensions[language].includes(extension) ||
+			seen.has(name)
+		)
+			reject("源文件名无效、重复或与所选语言不符");
+		seen.add(name);
+		return { name, source: decode(file.buffer) };
+	});
+	const first = entry
+		? files.find((f) => f.name === entry)
+		: files.find((f) => !/\.h(h|pp|xx)?$/.test(f.name));
+	if (!first || /\.h(h|pp|xx)?$/.test(first.name)) reject("请选择包含程序入口的源文件");
+	if (!files.some((f) => f.source.trim())) reject("源码为空");
+	return [first, ...files.filter((f) => f !== first)];
+}
+export function key(s: string) {
 	if (!/^[A-Za-z0-9_-]{1,48}$/.test(s) || s in Object.prototype || !s) reject("编号无效");
 	return s;
+}
+export function pointNumber(value: string) {
+	if (typeof value !== "string" || !isPointNumber(value)) reject("测试点编号须为不带前导零的正整数");
+	return value;
 }
 function integer(s: string, min: number, max: number) {
 	const n = Number(s);
@@ -43,7 +87,7 @@ export async function archive(buffer: Buffer): Promise<Record<string, Point>> {
 						const m = /^([A-Za-z0-9_-]{1,48})\.(in|out)$/.exec(e.fileName);
 						if (!m || e.uncompressedSize > limit || (total += e.uncompressedSize) > 4 * 1024 ** 2)
 							reject("ZIP 文件名或大小无效");
-						const p = (points[key(m[1])] ??= { source: "zip" });
+						const p = (points[pointNumber(m[1])] ??= { source: "zip" });
 						const part = m[2] as "in" | "out";
 						if (p[part] !== undefined) reject("ZIP 包含同名数据");
 						const stream = await new Promise<NodeJS.ReadableStream>((ok, no) =>
@@ -66,17 +110,13 @@ export async function archive(buffer: Buffer): Promise<Record<string, Point>> {
 		if (Object.values(points).some((p) => p.in === undefined)) reject("缺少对应输入");
 		return points;
 	} catch {
-		return reject("ZIP 无效，请检查大小、重名及 .in/.out 配对");
+		return reject("ZIP 须使用数字编号.in 和可选的同编号.out，请检查编号、大小及配对");
 	} finally {
 		zip.close();
 	}
 }
-function configureSamples(d: Draft, f: Record<string, string>) {
-	if (f.sample_mode === "lines") {
-		delete d.sampleGrouping;
-		return;
-	}
-	let grouping: SampleGrouping | undefined = d.sampleGrouping;
+function readGrouping(sample: PublicSample, f: Record<string, string>, grouping?: SampleGrouping) {
+	if (f.sample_mode === "lines") return undefined;
 	if (f.sample_mode === "groups") {
 		const groups = sampleLines(bounded(f.sample_groups).trim()).map((row, i) => {
 			const pair = /^(\d+)\s+(\d+)$/.exec(row.trim());
@@ -91,7 +131,7 @@ function configureSamples(d: Draft, f: Record<string, string>) {
 		grouping = { groups, countHeader: f.sample_count_header === "on" };
 	} else if (f.sample_mode !== undefined) reject("样例编号模式无效");
 	if (!grouping) return;
-	const inputs = sampleLines(d.sample_in);
+	const inputs = sampleLines(sample.input);
 	if (grouping.countHeader) {
 		const first = inputs[0]?.trim() ?? "";
 		if (!/^\d+$/.test(first) || Number(first) !== grouping.groups.length)
@@ -103,22 +143,47 @@ function configureSamples(d: Draft, f: Record<string, string>) {
 	);
 	const outputCount = grouping.groups.reduce((sum, group) => sum + group.output, 0);
 	if (inputCount !== inputs.length) reject(`样例输入有 ${inputs.length} 行，分组配置共 ${inputCount} 行`);
-	const outputs = sampleLines(d.sample_out);
+	const outputs = sampleLines(sample.output);
 	if (outputCount !== outputs.length)
 		reject(`样例输出有 ${outputs.length} 行，分组配置共 ${outputCount} 行`);
-	d.sampleGrouping = grouping;
+	return grouping;
+}
+
+function updateSample(d: Draft, f: Record<string, string>, legacy = false) {
+	const samples = [...publicSamples(d)];
+	const index = legacy
+		? 0
+		: f.index === undefined
+			? samples.length
+			: integer(f.index, 0, samples.length - 1);
+	if (f.action === "delete_sample") {
+		if (f.index === undefined) reject("请选择要删除的样例");
+		samples.splice(index, 1);
+	} else {
+		const sample: PublicSample = { input: bounded(f.sample_in), output: bounded(f.sample_out) };
+		if (sample.input || sample.output) {
+			sample.grouping = readGrouping(sample, f, samples[index]?.grouping);
+			samples[index] = sample;
+		} else if (legacy) samples.splice(index, 1);
+		else reject("请填写样例输入或输出");
+	}
+	d.samples = samples;
+	delete d.sample_in;
+	delete d.sample_out;
+	delete d.sampleGrouping;
 }
 export function edit(
 	d: Draft,
 	f: Record<string, string>,
-	files: Record<string, Buffer>,
+	files: Record<string, { buffer: Buffer; originalname: string }>,
 	zip?: Record<string, Point>,
+	sources?: Express.Multer.File[],
 ) {
 	const add = (id: string, p: Point, replace = false) => {
-		key(id);
-		if (id in d.cases && !replace) reject("同名点需要明确替换");
+		pointNumber(id);
+		if (id in d.cases && !replace) reject("同编号测试点需要明确替换");
 		d.cases[id] = p;
-		if (Object.keys(d.cases).length > 64) reject("最多 64 个测试点");
+		if (Object.keys(d.cases).length > 200) reject("最多 200 个测试点");
 	};
 	switch (f.action) {
 		case "statement":
@@ -128,20 +193,22 @@ export function edit(
 			Object.assign(d, {
 				default: f.default,
 				tags: bounded(f.tags),
-				sample_in: bounded(f.sample_in),
-				sample_out: bounded(f.sample_out),
 				time: integer(f.time, 1, 10),
 				memory: integer(f.memory, 32, 512),
 			});
-			configureSamples(d, f);
+			if (f.sample_in !== undefined || f.sample_out !== undefined) updateSample(d, f, true);
+			break;
+		case "sample":
+		case "delete_sample":
+			updateSample(d, f);
 			break;
 		case "point":
 			add(
 				f.key,
 				{
 					source: "upload",
-					in: decode(files.input_file),
-					...(files.output_file && { out: decode(files.output_file) }),
+					in: decode(files.input_file?.buffer),
+					...(files.output_file && { out: decode(files.output_file.buffer) }),
 				},
 				f.replace === "on",
 			);
@@ -175,15 +242,104 @@ export function edit(
 			);
 			break;
 		}
+		case "evaluation": {
+			const languages = Object.keys(problemLanguages).filter((id) => f["allow_" + id] === "on");
+			const type = f.submission_type ?? "source";
+			if (type !== "source" && type !== "answers") reject("提交类型无效");
+			d.submissionType = type;
+			delete d.answerProgram;
+			if (type === "source" && !languages.length) reject("至少选择一种提交语言");
+			d.roles = type === "answers" ? 1 : integer(f.roles || "1", 1, 16);
+			d.passes = type === "answers" ? 1 : integer(f.passes || "1", 1, 64);
+			if (type === "source") d.languages = languages as ProblemLanguage[];
+			const policy = bounded(f.policy ?? "").trim();
+			if (!policy) reject("请填写评测与评分 YAML，或载入一个模板");
+			if (Buffer.byteLength(policy) > 65536) reject("评测配置超过 64 KiB");
+			d.policy = policy;
+			break;
+		}
+		case "tool_test": {
+			const tool = f.tool,
+				expected = f.expected;
+			if (tool !== "checker" && tool !== "validator") reject("请选择出题程序");
+			if (
+				!(tool === "checker" ? ["AC", "WA", "PE", "FAIL", "POINTS"] : ["VALID", "INVALID"]).includes(
+					expected,
+				)
+			)
+				reject("预期结果不适用于此出题程序");
+			const points = Number(f.points);
+			if (expected === "POINTS" && (!f.points?.trim() || !Number.isFinite(points)))
+				reject("请填写预期原始分");
+			d.toolTests ??= {};
+			d.toolTests[key(f.key)] = {
+				tool,
+				input: bounded(f.input),
+				output: bounded(f.output),
+				answer: bounded(f.answer),
+				expected,
+				...(expected === "POINTS" && { points }),
+			};
+			break;
+		}
+		case "delete_tool_test":
+			if (d.toolTests) delete d.toolTests[key(f.key)];
+			break;
+		case "checker": {
+			if (f.checker === "custom") {
+				const code = files.cpp ? decode(files.cpp.buffer) : bounded(f.code);
+				if (!code.trim()) reject("checker 源码为空");
+				d.checker = { kind: "custom", code };
+			} else if (builtinCheckers.some((k) => k === f.checker)) {
+				d.checker = { kind: builtinCheckers.find((k) => k === f.checker)! };
+			} else reject("未知答案检查方式");
+			break;
+		}
 		case "program": {
 			const role = f.role as Role;
-			if (!["main", "validator", "generator", "AC", "WA"].includes(role)) reject("无效程序用途");
-			const id = role === "main" || role === "validator" ? role : key(f.key);
-			if (["main", "validator"].includes(id) && id !== role) reject("程序名保留");
-			const code = files.cpp ? decode(files.cpp) : bounded(f.code);
-			if (!code.trim()) reject("源码为空");
-			d.programs[id] = { role, code };
+			if (
+				![
+					"main",
+					"validator",
+					"generator",
+					"AC",
+					"WA",
+					"interactor",
+					"TLE",
+					"RE",
+					"PE",
+					"POINTS",
+				].includes(role)
+			)
+				reject("无效程序用途");
+			const id = ["main", "validator", "interactor"].includes(role) ? role : key(f.key);
+			if (["main", "validator", "interactor"].includes(id) && id !== role) reject("程序名保留");
+			if (sources?.length) {
+				if (files.cpp || f.code?.trim() || ["interactor", "validator", "generator"].includes(role))
+					reject("多文件上传用于一份参考解");
+				const language = sourceLanguage(f.entry);
+				if (!language) reject("请选择参考解的入口文件");
+				const [main, ...extraFiles] = namedSources(sources, language, f.entry);
+				d.programs[id] = { role, language, filename: main.name, code: main.source, extraFiles };
+			} else {
+				const code = files.cpp ? decode(files.cpp.buffer) : bounded(f.code);
+				if (!code.trim()) reject("源码为空");
+				// Older paste-only clients sent C++ source without a filename.
+				const filename = files.cpp ? files.cpp.originalname : (f.source_name ?? "main.cpp");
+				const language =
+					sourceLanguage(filename) ?? reject("出题程序仅支持这些后缀：" + acceptedSourceExtensions);
+				d.programs[id] = { role, code, language, uploadName: filename };
+			}
 			if (Object.keys(d.programs).length > 16) reject("最多 16 份程序");
+			break;
+		}
+		case "number_case": {
+			const old = key(f.key);
+			const id = pointNumber(f.number);
+			if (!Object.hasOwn(d.cases, old) || isPointNumber(old)) reject("只能为旧名称测试点设置编号");
+			if (Object.hasOwn(d.cases, id)) reject("编号已被使用");
+			d.cases[id] = d.cases[old];
+			delete d.cases[old];
 			break;
 		}
 		case "delete_case":

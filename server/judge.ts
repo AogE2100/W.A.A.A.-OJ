@@ -2,7 +2,7 @@ import { Sandbox, type Verdict } from "./sandbox.ts";
 import type { Draft, Point } from "../shared/problem.ts";
 
 const normalized = (value: string) => value.trim().split(/\s+/u).join(" ");
-function compare(output: Buffer, answer: string) {
+function compare(output: Buffer, answer: string): Verdict {
 	try {
 		return normalized(new TextDecoder("utf8", { fatal: true }).decode(output)) === normalized(answer)
 			? "AC"
@@ -11,16 +11,24 @@ function compare(output: Buffer, answer: string) {
 		return "WA";
 	}
 }
-function judgeOne(box: Sandbox, binary: Buffer, point: Point, d: Draft): Verdict {
-	const r = box.run(binary, point.in!, d);
-	return r.status === "OK" ? compare(r.out, point.out!) : r.status;
+function checkOutput(box: Sandbox, checker: Buffer | undefined, point: Point, output: Buffer) {
+	return checker
+		? box.check(checker, point.in!, output, point.out!)
+		: { status: compare(output, point.out!), detail: "" };
 }
-export function submit(box: Sandbox, d: Draft, source: string) {
+function judgeOne(box: Sandbox, binary: Buffer, point: Point, d: Draft, checker?: Buffer) {
+	const r = box.run(binary, point.in!, d);
+	return r.status === "OK" ? checkOutput(box, checker, point, r.out) : r;
+}
+export function submit(box: Sandbox, d: Draft, source: Parameters<Sandbox["compile"]>[0]) {
 	const compiled = box.compile(source);
 	if (compiled.status !== "OK")
 		return { verdict: compiled.status, detail: compiled.status === "CE" ? compiled.detail : "" };
-	for (const point of Object.values(d.cases)) {
-		const verdict = judgeOne(box, compiled.out, point, d);
+	const checker = d.checker && box.compileChecker(d.checker);
+	if (checker && checker.status !== "OK") return { verdict: "JE", detail: "题目检查器编译失败" };
+	const points = d.checker ? Object.keys(d.cases).sort() : Object.keys(d.cases);
+	for (const key of points) {
+		const { status: verdict } = judgeOne(box, compiled.out, d.cases[key], d, checker?.out);
 		if (verdict !== "AC") return { verdict };
 	}
 	return { verdict: "AC" };
@@ -42,6 +50,9 @@ export function verify(box: Sandbox, d: Draft) {
 		!Object.values(d.programs).some((p) => p.role === "WA")
 	)
 		return fail("配置", "—", "可验题", "缺默认标题、题面、测试点、主标程、validator 或 WA 程序");
+	const checker = d.checker && box.compileChecker(d.checker);
+	if (checker && checker.status !== "OK")
+		return fail("checker", "编译", "OK", checker.status, checker.detail);
 	const bins: Record<string, Buffer> = {};
 	for (const [id, p] of Object.entries(d.programs)) {
 		const r = box.compile(p.code);
@@ -71,8 +82,10 @@ export function verify(box: Sandbox, d: Draft) {
 			);
 		const r = box.run(bins.main, p.in!, d);
 		if (r.status !== "OK") return fail("main", k, "AC", r.status, r.detail);
-		if (p.out !== undefined && compare(r.out, p.out) !== "AC")
-			return fail("main", k, "AC", "标准输出不一致");
+		if (p.out !== undefined) {
+			const checked = checkOutput(box, checker?.out, p, r.out);
+			if (checked.status !== "AC") return fail("main", k, "AC", checked.status, checked.detail);
+		}
 		try {
 			p.out ??= new TextDecoder("utf8", { fatal: true }).decode(r.out);
 		} catch {
@@ -85,8 +98,8 @@ export function verify(box: Sandbox, d: Draft) {
 		const expected = p.role === "main" ? "AC" : p.role;
 		let verdict: Verdict = "AC";
 		for (const [k, point] of Object.entries(d.cases)) {
-			const actual = judgeOne(box, bins[id], point, d);
-			add(id, k, expected, actual);
+			const { status: actual, detail } = judgeOne(box, bins[id], point, d, checker?.out);
+			add(id, k, expected, actual, detail);
 			if (verdict === "AC" || (verdict === "WA" && actual !== "AC")) verdict = actual;
 		}
 		add(id, "整题", expected, verdict, expected === "WA" && verdict === "AC" ? "覆盖不足" : "");

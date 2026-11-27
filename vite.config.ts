@@ -10,8 +10,10 @@ export default defineConfig({
 		fs: {
 			allow: [
 				root + "index.html",
+				root + "docs",
 				root + "src",
 				root + "shared/sample.ts",
+				root + "shared/problem.ts",
 				root + "public",
 				root + "node_modules",
 			],
@@ -25,7 +27,8 @@ export default defineConfig({
 		cache: false,
 		tasks: {
 			start: "vpx ./server/web.ts",
-			worker: "vpx ./server/worker.ts",
+			worker: "vpx ./server/launch-worker.ts",
+			"worker:legacy": "vpx ./server/worker.ts --legacy-only",
 			admin: "vpx ./server/admin.ts",
 			"api:dev": "vpx --watch ./server/web.ts",
 			types: "vue-tsc --build",

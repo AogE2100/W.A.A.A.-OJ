@@ -7,9 +7,11 @@ import { home, one, run, tx } from "./store.ts";
 import { verify, submit } from "./judge.ts";
 import { Sandbox, imageId } from "./sandbox.ts";
 
+const legacyFilter =
+	" AND kind='submit' AND version IN (SELECT id FROM versions WHERE json_extract(data,'$.engine') IS NULL)";
 export function processOne() {
 	const j = tx(() => {
-		const job = one("SELECT * FROM jobs WHERE state='queued' ORDER BY id LIMIT 1");
+		const job = one("SELECT * FROM jobs WHERE state='queued'" + legacyFilter + " ORDER BY id LIMIT 1");
 		if (job) run("UPDATE jobs SET state='running' WHERE id=?", job.id);
 		return job;
 	});
@@ -20,6 +22,7 @@ export function processOne() {
 		if (j.kind === "verify") {
 			const d: Draft = JSON.parse(String(j.payload));
 			d.image = imageId();
+			d.checker ??= { kind: "lcmp" };
 			const report = verify(new Sandbox(d.image), d);
 			result = report;
 			if (report.passed) verified = JSON.stringify(d);
@@ -30,7 +33,7 @@ export function processOne() {
 		}
 	} catch (e) {
 		console.error("job", j.id, e);
-		result = { verdict: "SE", detail: "评测基础设施异常" };
+		result = { verdict: "JE", detail: "评测基础设施异常" };
 	}
 	run(
 		"UPDATE jobs SET state='done',result=?,verified=? WHERE id=?",
@@ -46,7 +49,7 @@ if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
 	lock.exec("BEGIN EXCLUSIVE");
 	try {
 		imageId();
-		run("UPDATE jobs SET state='queued' WHERE state='running'");
+		run("UPDATE jobs SET state='queued' WHERE state='running'" + legacyFilter);
 		while (true) if (!processOne()) await sleep(400);
 	} finally {
 		lock.close();

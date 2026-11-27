@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, provide, ref, shallowRef } from "vue";
+import { computed, onMounted, onUnmounted, provide, ref, shallowRef, watch } from "vue";
 import ProblemListView from "./views/ProblemListView.vue";
 import AccountView from "./views/AccountView.vue";
 import AdminView from "./views/AdminView.vue";
@@ -7,13 +7,37 @@ import HistoryView from "./views/HistoryView.vue";
 import type { Page } from "./types/page.ts";
 import RailIcon from "./components/RailIcon.vue";
 import Form from "./components/ActionForm.vue";
+import AuthorView from "./views/AuthorView.vue";
 import StudioView from "./views/StudioView.vue";
 import ProblemView from "./views/ProblemView.vue";
 import SubmitView from "./views/SubmitView.vue";
+import HelpView from "./views/HelpView.vue";
 import JobView from "./views/JobView.vue";
 
 const view = shallowRef<Page>();
+const authorActive = computed(() => {
+	const page = view.value;
+	return (
+		page?.page === "author" ||
+		page?.page === "studio" ||
+		(page?.page === "problem" && page.data.preview) ||
+		(page?.page === "job" && page.data.j.kind === "verify")
+	);
+});
 const error = ref("");
+const showTags = ref(true);
+try {
+	showTags.value = localStorage.getItem("oj.showTags") !== "false";
+} catch {
+	// Storage may be disabled by the browser.
+}
+watch(showTags, (visible) => {
+	try {
+		localStorage.setItem("oj.showTags", String(visible));
+	} catch {
+		// The preference still applies for this visit.
+	}
+});
 const avatarInitial = computed(() => {
 	const name = view.value?.user?.name ?? "";
 	const [first] = new Intl.Segmenter().segment(name);
@@ -63,7 +87,8 @@ onUnmounted(() => {
 			href="/"
 			:aria-current="
 				view &&
-				(['index', 'problem', 'studio', 'submit'].includes(view.page) ||
+				!authorActive &&
+				(['index', 'problem', 'submit'].includes(view.page) ||
 					(view.page === 'job' && view.data.j.kind !== 'submit'))
 					? 'page'
 					: undefined
@@ -83,32 +108,65 @@ onUnmounted(() => {
 			"
 			><RailIcon name="submit" />提交</a
 		>
-		<div v-if="view" class="rail-account">
-			<button
-				type="button"
-				class="account-avatar"
-				popovertarget="account-panel"
-				:aria-label="view.user ? '账号菜单，' + view.user.name : '访客账号菜单'"
-				title="账号菜单"
-			>
-				<span aria-hidden="true">{{ view.user ? avatarInitial : "客" }}</span>
+		<a
+			v-if="view?.user?.author || view?.user?.admin"
+			class="rail-item"
+			href="/studio"
+			:aria-current="authorActive ? 'page' : undefined"
+		>
+			<RailIcon name="author" />出题
+		</a>
+		<div class="rail-account">
+			<a class="rail-item" href="/help" :aria-current="view?.page === 'help' ? 'page' : undefined">
+				<RailIcon name="help" />帮助
+			</a>
+			<button type="button" class="rail-item" popovertarget="options-panel">
+				<RailIcon name="options" />选项
 			</button>
-			<div id="account-panel" class="account-panel" popover="auto" aria-label="账号菜单" role="group">
-				<template v-if="view.user">
-					<strong>{{ view.user.name }}</strong>
-					<a
-						v-if="view.user.admin"
-						href="/admin"
-						:aria-current="view.page === 'admin' ? 'page' : undefined"
-						>站点管理</a
-					>
-					<Form target="/account/logout"><button class="quiet">退出登录</button></Form>
-				</template>
-				<template v-else>
-					<a href="/account/login">登录</a>
-					<a href="/account/register">邀请码注册</a>
-				</template>
+			<div
+				id="options-panel"
+				class="account-panel utility-panel options-panel"
+				popover="auto"
+				aria-labelledby="options-title"
+			>
+				<h2 id="options-title">选项</h2>
+				<label><input type="checkbox" v-model="showTags" />在题库显示题目标签</label>
+				<Form v-if="view?.user" target="/account/logout"
+					><button class="quiet">退出登录</button></Form
+				>
 			</div>
+			<template v-if="view">
+				<button
+					type="button"
+					class="account-avatar"
+					popovertarget="account-panel"
+					:aria-label="view.user ? '账号菜单，' + view.user.name : '访客账号菜单'"
+					title="账号菜单"
+				>
+					<span aria-hidden="true">{{ view.user ? avatarInitial : "客" }}</span>
+				</button>
+				<div
+					id="account-panel"
+					class="account-panel"
+					popover="auto"
+					aria-label="账号菜单"
+					role="group"
+				>
+					<template v-if="view.user">
+						<strong>{{ view.user.name }}</strong>
+						<a
+							v-if="view.user.admin"
+							href="/admin"
+							:aria-current="view.page === 'admin' ? 'page' : undefined"
+							>站点管理</a
+						>
+					</template>
+					<template v-else>
+						<a href="/account/login">登录</a>
+						<a href="/account/register">邀请码注册</a>
+					</template>
+				</div>
+			</template>
 		</div>
 	</nav>
 	<main id="content" :class="view && 'page-' + view.page">
@@ -121,14 +179,16 @@ onUnmounted(() => {
 				<a class="button" href="/">进入公共题库</a>
 			</section>
 		</template>
+		<HelpView v-else-if="view.page === 'help'" />
 		<ProblemListView
 			v-else-if="view.page === 'index'"
 			v-bind="view.data"
+			v-model:show-tags="showTags"
 			:logged="!!view.user"
-			:can-author="!!(view.user?.author || view.user?.admin)"
 		/>
 		<AccountView v-else-if="view.page === 'account'" v-bind="view.data" />
 		<AdminView v-else-if="view.page === 'admin'" v-bind="view.data" />
+		<AuthorView v-else-if="view.page === 'author'" v-bind="view.data" />
 		<StudioView v-else-if="view.page === 'studio'" v-bind="view.data" />
 		<ProblemView v-else-if="view.page === 'problem'" v-bind="view.data" :logged="!!view.user" />
 		<SubmitView v-else-if="view.page === 'submit'" v-bind="view.data" />

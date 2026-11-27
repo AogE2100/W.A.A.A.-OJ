@@ -1,13 +1,21 @@
+import { open } from "node:fs/promises";
 import express, { type Request, type Response, type NextFunction } from "express";
 import multer from "multer";
 import cookieSession from "cookie-session";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { linkSync, mkdirSync, mkdtempSync, rmSync, unlinkSync } from "node:fs";
 import path from "node:path";
-import type { Draft } from "../shared/problem.ts";
+import {
+	submissionLanguages,
+	allowedSubmissionLanguages,
+	isPointNumber,
+	type Draft,
+} from "../shared/problem.ts";
 import {
 	all,
 	blank,
+	home,
 	localized,
 	matches,
 	one,
@@ -18,7 +26,21 @@ import {
 	secret,
 	tx,
 } from "./store.ts";
-import { archive, bounded, decode, edit } from "./data.ts";
+import { archive, bounded, decode, edit, key, namedSources, pointNumber } from "./data.ts";
+
+import { publicSamples } from "../shared/sample.ts";
+import { receiveAnswers } from "./answers.ts";
+
+function sampleFields(d: Draft) {
+	const samples = publicSamples(d);
+	const first = samples[0];
+	return {
+		samples,
+		sample_in: first?.input ?? "",
+		sample_out: first?.output ?? "",
+		sampleGrouping: first?.grouping,
+	};
+}
 
 export const app = express();
 app.disable("x-powered-by");
@@ -35,15 +57,38 @@ app.use(
 );
 app.use(express.urlencoded({ extended: false, limit: "2mb", parameterLimit: 64 }));
 const multipart = multer({
+	defParamCharset: "utf8",
 	storage: multer.memoryStorage(),
 	limits: { files: 2, fileSize: 4 * 1024 ** 2, fieldSize: 256 * 1024, parts: 64 },
 });
-app.use(
-	multipart.fields(["archive", "input_file", "output_file", "cpp"].map((name) => ({ name, maxCount: 1 }))),
+const smallMultipart = multipart.fields(
+	["archive", "input_file", "output_file", "cpp"].map((name) => ({ name, maxCount: 1 })),
+);
+const codeMultipart = multer({
+	defParamCharset: "utf8",
+	preservePath: true,
+	storage: multer.memoryStorage(),
+	limits: { files: 10, fileSize: 256 * 1024 + 1, fieldSize: 256 * 1024, fields: 8, parts: 20 },
+}).fields([
+	{ name: "sources", maxCount: 10 },
+	{ name: "cpp", maxCount: 1 },
+]);
+const streamsPoint = (req: Request) =>
+	/^\/(?:api\/)?(?:studio\/\d+\/points|p\/\d+\/answers\/\d+)\/?$/.test(req.path);
+app.use((req, res, next) =>
+	streamsPoint(req)
+		? next()
+		: /^\/(?:api\/)?(?:p\/\d+|studio\/\d+\/program)\/?$/.test(req.path)
+			? codeMultipart(req, res, next)
+			: smallMultipart(req, res, next),
 );
 app.use((req, res, next) => {
 	req.session!.token ??= randomBytes(24).toString("hex");
-	if (req.method === "POST" && req.body?.token !== req.session!.token) reject("表单令牌无效", 403);
+	if (
+		req.method === "POST" &&
+		(streamsPoint(req) ? req.get("X-CSRF-Token") : req.body?.token) !== req.session!.token
+	)
+		reject("表单令牌无效", 403);
 	res.locals.session = req.session;
 	res.locals.g = {
 		user: req.session!.uid
@@ -86,7 +131,9 @@ function problemTags(tags: unknown) {
 		),
 	];
 }
-const countedSubmissions = "kind='submit' AND state='done' AND json_extract(result,'$.verdict')!='SE'";
+const countedSubmissions =
+	"kind='submit' AND state='done' AND json_extract(result,'$.verdict') NOT IN ('JE','SE')";
+routes.get("/help", (_req, res) => page(res, "help", {}));
 routes.get("/home", (_req, res) => page(res, "home", {}));
 routes.get("/", (req, res) => {
 	const value = (name: string) => (typeof req.query[name] === "string" ? req.query[name].trim() : "");
@@ -162,14 +209,6 @@ routes.get("/", (req, res) => {
 		pageNumber,
 		pages,
 		items: items.slice((pageNumber - 1) * size, pageNumber * size),
-		owned:
-			res.locals.g.user?.author || res.locals.g.user?.admin
-				? all(
-						"SELECT id,rev,published FROM problems WHERE owner=? OR ? ORDER BY id DESC",
-						uid,
-						res.locals.g.user?.admin ?? 0,
-					)
-				: [],
 	});
 });
 routes.all("/account/:mode", (req, res) => {
@@ -222,11 +261,26 @@ routes.all("/admin", (req, res) => {
 	}
 	res.redirect(303, "/admin");
 });
-routes.post("/problems", (req, res) => {
+function authorId(res: Response) {
 	const uid = logged(res);
 	if (!res.locals.g.user.admin && !res.locals.g.user.author) reject("需要出题权限", 403);
+	return uid;
+}
+routes.get("/studio", (_req, res) => {
+	const uid = authorId(res);
+	page(res, "author", {
+		problems: all(
+			`SELECT id, modified_at AS modifiedAt, coalesce(nullif(json_extract(draft, '$.' || json_extract(draft,'$.default') || '.title'), ''), nullif(json_extract(draft,'$.zh.title'), ''), nullif(json_extract(draft,'$.en.title'), ''), '未命名题目') AS title
+			FROM problems WHERE owner=? OR ? ORDER BY id DESC`,
+			uid,
+			res.locals.g.user.admin,
+		),
+	});
+});
+routes.post("/problems", (req, res) => {
+	const uid = authorId(res);
 	const id = run(
-		"INSERT INTO problems(owner,rev,draft) VALUES(?,1,?)",
+		"INSERT INTO problems(owner,rev,draft,modified_at) VALUES(?,1,?,unixepoch())",
 		uid,
 		JSON.stringify(blank()),
 	).lastInsertRowid;
@@ -237,22 +291,139 @@ routes.get("/studio/:pid", (req, res) => {
 	page(res, "studio", {
 		p: { id: p.id, rev: p.rev, published: p.published },
 		d: draftOf(p.draft),
+		submissions: all(
+			"SELECT id,state,json_extract(result,'$.verdict') AS verdict, version IS NOT NULL AS material FROM jobs WHERE kind='submit' AND problem=? ORDER BY id DESC LIMIT 30",
+			p.id,
+		),
 		reports: all(
 			"SELECT id,rev,state,verified IS NOT NULL AS passed FROM jobs WHERE problem=? AND kind='verify' ORDER BY id DESC LIMIT 30",
 			p.id,
 		),
 	});
 });
-routes.post("/studio/:pid", async (req, res) => {
+routes.get("/studio/:pid/points/:id/:part", async (req, res) => {
+	const pid = Number(req.params.pid);
+	const p = problem(pid, res, true);
+	if (String(p.rev) !== req.query.rev) reject("草稿已更新，请刷新", 409);
+	const part = req.params.part;
+	if (part !== "in" && part !== "out") reject("文件不存在", 404);
+	const id = key(req.params.id);
+	const point = draftOf(p.draft).cases[id];
+	if (!point || point.source === "generated") reject("草稿没有该测试文件", 404);
+	const ref = part === "in" ? point.inFile : point.outFile;
+	const filename = id + "." + part;
+	const preview = req.query.preview === "1";
+	const limit = 4096;
+	if (ref) {
+		const location = path.join(home, "points", ref);
+		if (!preview) return res.download(location, filename);
+		const file = await open(location, "r");
+		try {
+			const bytes = Buffer.alloc(limit + 1);
+			const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
+			return res.json({
+				text: bytes.toString("utf8", 0, Math.min(limit, bytesRead)),
+				truncated: bytesRead > limit,
+			});
+		} finally {
+			await file.close();
+		}
+	}
+	const content = point[part];
+	if (content === undefined) reject("文件不存在", 404);
+	const bytes = Buffer.from(content);
+	if (preview) return res.json({ text: bytes.toString("utf8", 0, limit), truncated: bytes.length > limit });
+	res.attachment(filename).send(bytes);
+});
+const pointFiles = multer({
+	storage: multer.diskStorage({
+		destination(req, _file, done) {
+			const dir = path.join(home, "points", String(Number(req.params.pid)));
+			try {
+				mkdirSync(dir, { recursive: true, mode: 0o700 });
+				done(null, dir);
+			} catch (e) {
+				done(e as Error, dir);
+			}
+		},
+		filename(_req, _file, done) {
+			done(null, randomBytes(16).toString("hex"));
+		},
+	}),
+	limits: { files: 2, fileSize: 8 * 1024 ** 3 + 1, fieldSize: 1024, fields: 4, parts: 7 },
+}).fields([
+	{ name: "input_file", maxCount: 1 },
+	{ name: "output_file", maxCount: 1 },
+]);
+routes.post(
+	"/studio/:pid/points",
+	(req, res, next) => {
+		problem(Number(req.params.pid), res, true);
+		next();
+	},
+	pointFiles,
+	(req, res) => {
+		const pid = Number(req.params.pid);
+		const uploads = req.files as Record<string, Express.Multer.File[]>;
+		try {
+			tx(() => {
+				res.locals.g.user = one("SELECT id,author,admin FROM users WHERE id=?", logged(res));
+				const problemRow = problem(pid, res, true);
+				if (String(problemRow.rev) !== req.body.rev) reject("草稿已更新，请刷新", 409);
+				const id = pointNumber(req.body.key);
+				const d = draftOf(problemRow.draft);
+				if (id in d.cases && req.body.replace !== "on") reject("同编号测试点需要明确替换", 409);
+				const input = uploads.input_file?.[0] ?? reject("请选择输入文件");
+				const output = uploads.output_file?.[0];
+				if ([input, output].some((f) => f && f.size > 8 * 1024 ** 3)) reject("单个文件超过 8 GiB");
+				d.cases[id] = {
+					source: "upload",
+					inFile: pid + "/" + input.filename,
+					inBytes: input.size,
+					...(output && { outFile: pid + "/" + output.filename, outBytes: output.size }),
+				};
+				for (const f of [input, output])
+					if (f) run("INSERT INTO point_files(ref) VALUES(?)", pid + "/" + f.filename);
+				const cases = Object.values(d.cases);
+				if (
+					cases.length > 200 ||
+					cases.reduce(
+						(sum, p) =>
+							sum +
+							(p.inBytes ?? Buffer.byteLength(p.in ?? "")) +
+							(p.outBytes ?? Buffer.byteLength(p.out ?? "")),
+						0,
+					) >
+						20 * 1024 ** 3
+				)
+					reject("每题限 200 个点、20 GiB 数据");
+				run(
+					"UPDATE problems SET draft=?,rev=rev+1,modified_at=unixepoch() WHERE id=?",
+					JSON.stringify(d),
+					pid,
+				);
+			});
+		} catch (e) {
+			for (const f of Object.values(uploads).flat()) unlinkSync(f.path);
+			throw e;
+		}
+		res.sendStatus(204);
+	},
+);
+routes.post(["/studio/:pid", "/studio/:pid/program"], async (req, res) => {
 	const pid = Number(req.params.pid),
 		f = req.body;
 	problem(pid, res, true);
+	if (req.path.replace(/\/$/, "").endsWith("/program") && f.action !== "program") reject("操作无效");
 	const zip = f.action === "zip" ? await archive(file(req, "archive") ?? reject("请选择 ZIP")) : undefined;
 	const dest = tx(() => {
 		// Re-read authorization and revision after asynchronous ZIP decompression.
 		res.locals.g.user = one("SELECT id,author,admin FROM users WHERE id=?", logged(res));
 		const p = problem(pid, res, true);
 		if (String(p.rev) !== f.rev) reject("草稿已更新，请刷新", 409);
+		const d = draftOf(p.draft);
+		if ((f.action === "verify" || f.action === "publish") && !Object.keys(d.cases).every(isPointNumber))
+			reject("请先在测试数据页为旧名称测试点设置数字编号");
 		if (f.action === "verify") {
 			const j = run(
 				"INSERT INTO jobs(kind,problem,user,rev,payload) VALUES('verify',?,?,?,?)",
@@ -273,18 +444,27 @@ routes.post("/studio/:pid", async (req, res) => {
 			if (!j) reject("报告未通过或与草稿修订不符", 409);
 			run("INSERT OR IGNORE INTO versions(problem,rev,data) VALUES(?,?,?)", pid, p.rev, j.verified);
 			run(
-				"UPDATE problems SET published=(SELECT id FROM versions WHERE problem=? AND rev=?) WHERE id=?",
+				"UPDATE problems SET modified_at=unixepoch(),published=(SELECT id FROM versions WHERE problem=? AND rev=?) WHERE id=?",
 				pid,
 				p.rev,
 				pid,
 			);
 			return "/p/" + pid;
 		}
-		const d = draftOf(p.draft);
-		const files = Object.fromEntries(Object.entries(req.files ?? {}).map(([k, v]) => [k, v[0].buffer]));
-		edit(d, f, files, zip);
-		run("UPDATE problems SET draft=?,rev=rev+1 WHERE id=?", JSON.stringify(d), pid);
-		return "/studio/" + pid;
+
+		const files = Object.fromEntries(Object.entries(req.files ?? {}).map(([k, v]) => [k, v[0]]));
+		edit(d, f, files, zip, (req.files as Record<string, Express.Multer.File[]> | undefined)?.sources);
+		run(
+			"UPDATE problems SET draft=?,rev=rev+1,modified_at=unixepoch() WHERE id=?",
+			JSON.stringify(d),
+			pid,
+		);
+		const section = req.query.section;
+		return (
+			"/studio/" +
+			pid +
+			(typeof section === "string" && /^[a-z]{1,16}$/.test(section) ? "#" + section : "")
+		);
 	});
 	res.redirect(303, dest);
 });
@@ -297,9 +477,8 @@ routes.get("/studio/:pid/preview", (req, res) => {
 		d: {
 			time: d.time,
 			memory: d.memory,
-			sample_in: d.sample_in,
-			sample_out: d.sample_out,
-			sampleGrouping: d.sampleGrouping,
+			...sampleFields(d),
+			...(d.submissionType === "answers" && { answerCases: Object.keys(d.cases).sort() }),
 		},
 		t: localized(d, req.query.lang),
 		preview: true,
@@ -316,7 +495,15 @@ routes.get(["/p/:pid", "/p/:pid/submit"], (req, res) => {
 		if (req.query.version !== undefined && req.query.version !== String(p.published))
 			reject("正式版本已更新，请返回题目刷新后再提交", 409);
 		const lang = req.query.lang === "en" || req.query.lang === "zh" ? req.query.lang : "";
-		return page(res, "submit", { p: summary, title: t.title, lang });
+		const languages = allowedSubmissionLanguages(d);
+		return page(res, "submit", {
+			p: summary,
+			title: t.title,
+			lang,
+			languages,
+			native: !!d.engine,
+			...(d.submissionType === "answers" && { answerCases: Object.keys(d.cases).sort() }),
+		});
 	}
 	page(res, "problem", {
 		lang: req.query.lang === "zh" || req.query.lang === "en" ? req.query.lang : d.default,
@@ -333,9 +520,8 @@ routes.get(["/p/:pid", "/p/:pid/submit"], (req, res) => {
 		d: {
 			time: d.time,
 			memory: d.memory,
-			sample_in: d.sample_in,
-			sample_out: d.sample_out,
-			sampleGrouping: d.sampleGrouping,
+			...sampleFields(d),
+			...(d.submissionType === "answers" && { answerCases: Object.keys(d.cases).sort() }),
 		},
 		t,
 		recent: res.locals.g.user
@@ -348,25 +534,121 @@ routes.get(["/p/:pid", "/p/:pid/submit"], (req, res) => {
 			: [],
 	});
 });
-routes.post("/p/:pid", (req, res) => {
+function publishedAnswers(pid: number, version: string, res: Response) {
+	const p = problem(pid, res);
+	if (!p.published || String(p.published) !== version) reject("正式版本已更新或不存在", 409);
+	const v = one("SELECT data,rev FROM versions WHERE id=?", p.published)!;
+	const draft = draftOf(v.data);
+	if (draft.submissionType !== "answers") reject("此题版本不接受答案文件", 404);
+	return { draft, rev: v.rev };
+}
+routes.get("/p/:pid/inputs/:version/:key", (req, res) => {
+	const { draft } = publishedAnswers(Number(req.params.pid), req.params.version, res);
+	const id = key(req.params.key);
+	const point = draft.cases[id] ?? reject("测试点不存在", 404);
+	if (point.inFile) return res.download(path.join(home, "points", point.inFile), id + ".in");
+	res.attachment(id + ".in").send(Buffer.from(point.in ?? ""));
+});
+routes.post("/p/:pid/answers/:version", async (req, res) => {
 	const uid = logged(res),
-		code = file(req, "cpp") ? decode(file(req, "cpp")!) : bounded(req.body.code);
-	if (!code.trim()) reject("源码为空");
+		pid = Number(req.params.pid),
+		version = req.params.version;
+	const { draft } = publishedAnswers(pid, version, res);
+	const dir = path.join(home, "points", String(pid));
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	const temp = mkdtempSync(path.join(dir, "upload-"));
+	const linked: string[] = [];
+	try {
+		const files = await receiveAnswers(req, res, temp, Object.keys(draft.cases));
+		const id = tx(() => {
+			const { rev } = publishedAnswers(pid, version, res);
+			const answers: Record<string, { outFile: string }> = Object.create(null);
+			for (const [name, file] of files) {
+				const ref = pid + "/" + path.basename(file);
+				const destination = path.join(home, "points", ref);
+				linkSync(file, destination);
+				linked.push(destination);
+				run("INSERT INTO point_files(ref) VALUES(?)", ref);
+				answers[name.slice(0, -4)] = { outFile: ref };
+			}
+			return run(
+				"INSERT INTO jobs(kind,problem,user,rev,version,payload) VALUES('submit',?,?,?,?,?)",
+				pid,
+				uid,
+				rev,
+				Number(version),
+				JSON.stringify({ answers }),
+			).lastInsertRowid;
+		});
+		linked.length = 0;
+		res.status(201).json({ job: Number(id) });
+	} finally {
+		for (const f of linked) unlinkSync(f);
+		rmSync(temp, { recursive: true, force: true });
+	}
+});
+routes.post("/p/:pid", (req, res) => {
+	const uid = logged(res);
 	const id = tx(() => {
 		const p = problem(Number(req.params.pid), res);
 		if (!p.published) reject("题目未发布", 404);
 		if (String(p.published) !== req.body.version) reject("正式版本已更新，请刷新", 409);
-		const v = one("SELECT rev FROM versions WHERE id=?", p.published)!;
+		const v = one("SELECT rev,data FROM versions WHERE id=?", p.published)!;
+		const draft = draftOf(v.data);
+		if (draft.submissionType === "answers") reject("此题请提交答案文件");
+		const offered = allowedSubmissionLanguages(draft);
+		const requested = req.body.language;
+		// Resolve a family or an omitted choice to the primary runtime before persisting the job.
+		const language =
+			requested === undefined
+				? offered[0]
+				: offered.find((id) => id === requested || submissionLanguages[id].family === requested);
+		if (!language) reject("本题未开放此语言");
+		const selftest = req.body.operation === "selftest";
+		if (selftest && !draft.engine) reject("此题版本未开放自测");
+		const uploads = req.files as Record<string, Express.Multer.File[]> | undefined;
+		const codeUpload = file(req, "cpp");
+		let payload;
+		if (uploads?.sources?.length) {
+			if (req.body.code?.trim() || codeUpload) reject("请选择一种源码提交方式");
+			payload = {
+				language,
+				files: namedSources(uploads.sources, submissionLanguages[language].family, req.body.entry),
+			};
+		} else {
+			const source = codeUpload ? decode(codeUpload) : bounded(req.body.code);
+			if (!source.trim()) reject("源码为空");
+			payload = draft.engine ? { language, source } : source;
+		}
+		if (selftest && typeof payload !== "string")
+			Object.assign(payload, { input: bounded(req.body.input ?? "") });
 		return run(
-			"INSERT INTO jobs(kind,problem,user,rev,version,payload) VALUES('submit',?,?,?,?,?)",
+			"INSERT INTO jobs(kind,problem,user,rev,version,payload) VALUES(?,?,?,?,?,?)",
+			selftest ? "selftest" : "submit",
 			p.id,
 			uid,
 			v.rev,
 			p.published,
-			JSON.stringify(code),
+			JSON.stringify(payload),
 		).lastInsertRowid;
 	});
 	res.redirect(303, "/jobs/" + id);
+});
+routes.post("/jobs/:jid/rejudge", (req, res) => {
+	const id = Number(req.params.jid);
+	const pid = tx(() => {
+		const job =
+			one("SELECT problem,state,version,payload FROM jobs WHERE id=? AND kind='submit'", id) ??
+			reject("无此提交", 404);
+		problem(Number(job.problem), res, true);
+		if (job.state !== "done") reject("此提交正在评测", 409);
+		if (!job.version || job.payload === "null") reject("原始材料已到期", 410);
+		run("UPDATE judgements SET current=0 WHERE submission_id=? AND current=1", id);
+		run("INSERT INTO judgements(submission_id,state) VALUES(?,'queued')", id);
+		run("UPDATE jobs SET result=NULL,state='queued' WHERE id=?", id);
+		return job.problem;
+	});
+	res.redirect(303, "/studio/" + pid);
 });
 routes.get("/jobs/:jid", (req, res) => {
 	const uid = logged(res);
@@ -377,7 +659,42 @@ routes.get("/jobs/:jid", (req, res) => {
 		) ?? reject("无此记录", 404);
 	if (j.kind === "verify") problem(Number(j.problem), res, true);
 	else if (j.user !== uid) reject("只能查看自己的提交", 403);
-	page(res, "job", { j, r: JSON.parse(String(j.result ?? "{}")) });
+	const { result, ...job } = j;
+	const raw = JSON.parse(String(result ?? "{}"));
+	const judgement = one("SELECT id FROM judgements WHERE submission_id=? AND current=1", j.id);
+	const r =
+		j.kind === "verify"
+			? raw
+			: {
+					verdict: raw.verdict,
+					detail: raw.detail,
+					scoring: raw.scoring && { score: raw.scoring.score, maximum: raw.scoring.maximum },
+					...(j.kind === "selftest" && {
+						output: raw.output,
+						truncated: raw.truncated,
+						run: process.env.OJ_SELFTEST_METRICS === "1" ? raw.run : undefined,
+					}),
+				};
+	const owner = one("SELECT owner FROM problems WHERE id=?", j.problem);
+	const maintain = res.locals.g.user?.admin || (res.locals.g.user?.author && owner?.owner === uid);
+	page(res, "job", {
+		j: {
+			...job,
+			judgement: judgement?.id,
+			canRejudge: !!(j.kind === "submit" && j.state === "done" && j.version && maintain),
+		},
+		r,
+	});
+});
+routes.get("/jobs/:jid/output", (req, res) => {
+	const uid = logged(res);
+	const j = one(
+		"SELECT j.user,j.result,m.directory FROM jobs j JOIN judgements h ON h.submission_id=j.id AND h.current=1 LEFT JOIN judge_materials m ON m.judgement=h.id WHERE j.id=? AND j.kind='selftest' AND j.state='done'",
+		Number(req.params.jid),
+	);
+	if (!j || j.user !== uid) reject("无此自测输出", 404);
+	if (!j.directory || !JSON.parse(String(j.result)).outputFile) reject("无可用输出", 410);
+	res.download(path.join(home, "artifacts", String(j.directory), "run", "stdout"), "stdout.txt");
 });
 routes.get("/jobs/:jid/data", (req, res) => {
 	const j = one("SELECT problem,kind,verified FROM jobs WHERE id=?", Number(req.params.jid));
@@ -389,7 +706,12 @@ routes.get("/jobs/:jid/data", (req, res) => {
 routes.get("/history", (req, res) =>
 	page(res, "history", {
 		jobs: all(
-			"SELECT id,problem,version,state,created,json_extract(result,'$.verdict') AS verdict FROM jobs WHERE user=? AND kind='submit' ORDER BY id DESC",
+			`SELECT j.id, j.problem, j.version, j.state, strftime('%Y-%m-%dT%H:%M:%SZ', j.created) AS created,
+				json_extract(j.result, '$.verdict') AS verdict,
+				coalesce(nullif(json_extract(v.data, '$.' || json_extract(v.data, '$.default') || '.title'), ''),
+					nullif(json_extract(v.data, '$.zh.title'), ''), nullif(json_extract(v.data, '$.en.title'), '')) AS title
+			FROM jobs j LEFT JOIN versions v ON v.id=j.version
+			WHERE j.user=? AND j.kind='submit' ORDER BY created DESC, j.id DESC`,
 			logged(res),
 		),
 	}),

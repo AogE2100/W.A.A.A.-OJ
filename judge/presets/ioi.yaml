@@ -1,0 +1,8 @@
+evaluation:
+    stop: never
+scoring:
+    groups:
+        - id: subtask
+          points: 100
+          method: min
+          cases: "*"

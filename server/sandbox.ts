@@ -1,9 +1,11 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import type { Draft } from "../shared/problem.ts";
-export type Verdict = "OK" | "AC" | "WA" | "CE" | "RE" | "TLE" | "OLE" | "SE";
+import { readFileSync } from "node:fs";
+import type { Checker, Draft, SourceFile } from "../shared/problem.ts";
+export type Verdict = "OK" | "AC" | "WA" | "CE" | "RE" | "TLE" | "OLE" | "JE" | "PE";
 export interface Result {
 	status: Verdict;
+	exitCode?: number;
 	out: Buffer;
 	detail: string;
 }
@@ -59,7 +61,7 @@ export class Sandbox {
 			spawnSync("docker", ["rm", "-f", name], { timeout: 15000 });
 			const error = r.error as NodeJS.ErrnoException;
 			return {
-				status: error.code === "ENOBUFS" ? (build ? "CE" : "OLE") : "SE",
+				status: error.code === "ENOBUFS" ? (build ? "CE" : "OLE") : "JE",
 				detail: error.code ?? "",
 				out: Buffer.alloc(0),
 			};
@@ -69,19 +71,35 @@ export class Sandbox {
 			rc === 0
 				? "OK"
 				: rc === 124
-					? "TLE"
+					? build
+						? "CE"
+						: "TLE"
 					: rc === 125 || rc === 126 || rc === 127
-						? "SE"
+						? "JE"
 						: build
 							? "CE"
 							: "RE";
 		return {
 			status,
+			exitCode: rc ?? undefined,
 			out: r.stdout ?? Buffer.alloc(0),
 			detail: r.stderr?.subarray(0, 2048).toString() ?? "",
 		};
 	}
-	compile(code: string) {
+	compile(code: string | { files: SourceFile[] }) {
+		if (typeof code !== "string") {
+			const args = code.files.flatMap((f) => [f.name, String(Buffer.byteLength(f.source))]);
+			const units = code.files.map((f) => f.name).filter((name) => !/\.h(h|pp|xx)?$/.test(name));
+			const load =
+				'n=$1; shift; while [ "$n" -gt 0 ]; do head -c "$2" > "$1" || exit 125; shift 2; n=$((n-1)); done; timeout -k 1 25 g++ -std=c++17 -O2 -pipe "$@" -o main && cat main';
+			return this.invoke(
+				["sh", "-c", load, "build", String(code.files.length), ...args, ...units],
+				Buffer.concat(code.files.map((f) => Buffer.from(f.source))),
+				768,
+				26,
+				true,
+			);
+		}
 		return this.invoke(
 			["sh", "-c", "timeout -k 1 25 g++ -std=c++17 -O2 -pipe -x c++ - -o /tmp/main && cat /tmp/main"],
 			Buffer.from(code),
@@ -89,6 +107,43 @@ export class Sandbox {
 			26,
 			true,
 		);
+	}
+	compileChecker(checker: Checker) {
+		const vendor = new URL("../vendor/testlib/", import.meta.url);
+		const header = readFileSync(new URL("testlib.h", vendor));
+		const source =
+			checker.kind === "custom"
+				? Buffer.from(checker.code)
+				: readFileSync(new URL("checkers/" + checker.kind + ".cpp", vendor));
+		return this.invoke(
+			[
+				"sh",
+				"-c",
+				'head -c "$1" > testlib.h || exit 125; timeout -k 1 25 g++ -std=c++17 -O1 -pipe -I/tmp -x c++ - -o checker && cat checker',
+				"build",
+				String(header.length),
+			],
+			Buffer.concat([header, source]),
+			768,
+			26,
+			true,
+		);
+	}
+	check(binary: Buffer, pointInput: string, output: Buffer, answer: string): Result {
+		const input = Buffer.from(pointInput);
+		// Only the checker container receives the answer. Keep the contestant output byte-exact.
+		const loader =
+			'head -c "$1" > checker && chmod 500 checker && head -c "$2" > input && head -c "$3" > output && cat > answer || exit 125; exec timeout -k 1 10 ./checker input output answer';
+		const r = this.invoke(
+			["sh", "-c", loader, "check", String(binary.length), String(input.length), String(output.length)],
+			Buffer.concat([binary, input, output, Buffer.from(answer)]),
+			256,
+			11,
+		);
+		if (r.status === "OK") return { ...r, status: "AC" };
+		if (r.exitCode === 1) return { ...r, status: "WA" };
+		if (r.exitCode === 2) return { ...r, status: "PE" };
+		return { ...r, status: "JE" };
 	}
 	run(binary: Buffer, input: string, d: Draft, args: string[] = []) {
 		// Only this binary and current stdin cross the container boundary.

@@ -24,6 +24,11 @@ export const one = (sql: string, ...args: SQLInputValue[]) => db.prepare(sql).ge
 export const all = (sql: string, ...args: SQLInputValue[]) => db.prepare(sql).all(...args);
 export const run = (sql: string, ...args: SQLInputValue[]) => db.prepare(sql).run(...args);
 export const secret = tx(() => {
+	if (!one("SELECT 1 FROM pragma_table_info('problems') WHERE name='modified_at'"))
+		db.exec("ALTER TABLE problems ADD COLUMN modified_at INTEGER");
+	// A new draft revision requires a fresh verification before public inputs can be released.
+	run(`UPDATE problems SET draft=json_set(json_remove(draft,'$.answerProgram'),'$.submissionType','answers'),
+		rev=rev+1 WHERE json_extract(draft,'$.answerProgram')=1 AND json_extract(draft,'$.submissionType') IS NULL`);
 	if (!one("SELECT 1 FROM settings"))
 		run("INSERT INTO settings VALUES(?)", randomBytes(48).toString("hex"));
 	return String(one("SELECT secret FROM settings")!.secret);
@@ -34,13 +39,14 @@ export function passwordHash(password: string, salt = randomBytes(16).toString("
 export function matches(password: string, hash: string) {
 	return timingSafeEqual(Buffer.from(hash), Buffer.from(passwordHash(password, hash.split(":")[0])));
 }
+const icpcPolicy = readFileSync(new URL("../judge/presets/icpc.yaml", import.meta.url), "utf8");
 export const blank = (): Draft => ({
+	policy: icpcPolicy,
 	default: "zh",
 	zh: {},
 	en: {},
 	tags: "",
-	sample_in: "",
-	sample_out: "",
+	samples: [],
 	time: 2,
 	memory: 128,
 	programs: {},

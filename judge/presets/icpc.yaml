@@ -1,0 +1,2 @@
+evaluation:
+    stop: first-failure

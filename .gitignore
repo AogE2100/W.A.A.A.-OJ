@@ -4,3 +4,4 @@ node_modules/
 dist/
 .vite/
 .viteplus/
+judge/build/

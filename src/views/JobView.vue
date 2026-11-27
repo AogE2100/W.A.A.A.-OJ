@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Form from "../components/ActionForm.vue";
 import type { Pages } from "../types/page.ts";
 defineProps<Pages["job"]>();
 </script>
@@ -36,10 +37,20 @@ defineProps<Pages["job"]>();
 		</div> </template
 	><template v-else
 		><h2 class="result" :class="r.verdict === 'AC' ? 'good' : 'bad'">{{ r.verdict }}</h2>
-		<p>正式版本 v{{ j.version }}</p>
+		<p>评测 #{{ j.judgement }} <span v-if="j.version">· 正式版本 v{{ j.version }}</span></p>
+		<p v-if="r.scoring">得分 {{ r.scoring.score }} / {{ r.scoring.maximum }}</p>
+		<template v-if="j.kind === 'selftest' && r.output !== undefined">
+			<h3>程序输出</h3>
+			<pre>{{ r.output }}</pre>
+			<p v-if="r.truncated">
+				输出预览已截断 · <a :href="'/api/jobs/' + j.id + '/output'">下载完整输出</a>
+			</p>
+			<p v-if="r.run">{{ r.run.cpuSeconds }} 秒 · {{ r.run.memoryKiB }} KiB</p>
+		</template>
 		<pre v-if="r.detail">{{ r.detail }}</pre>
 	</template>
-	<a :href="(j.kind === 'verify' ? '/studio/' : '/p/') + j.problem">{{
+	<Form v-if="j.canRejudge" :target="'/jobs/' + j.id + '/rejudge'"><button>重新评测</button></Form>
+	<a :href="j.kind === 'verify' ? '/studio/' + j.problem + '#verify' : '/p/' + j.problem">{{
 		j.kind === "verify" ? "返回工作台" : "查看题目"
 	}}</a>
 </template>

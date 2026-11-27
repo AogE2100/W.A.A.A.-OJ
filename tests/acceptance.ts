@@ -1,7 +1,7 @@
 // Full HTTP form workflow against the real worker. Uses a disposable site database.
 import type { Page, Pages } from "../src/types/page.ts";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -11,15 +11,13 @@ import { setTimeout as sleep } from "node:timers/promises";
 process.env.OJ_HOME = mkdtempSync(path.join(os.tmpdir(), "waaa-accept-"));
 const { app } = await import("../server/web.ts");
 const { passwordHash, run, one } = await import("../server/store.ts");
-const { imageId } = await import("../server/sandbox.ts");
-console.log("真实评测镜像", imageId());
 run("INSERT INTO users(name,password,admin) VALUES('admin',?,1)", passwordHash("test-admin"));
 const server = app.listen(0, "127.0.0.1");
 await once(server, "listening");
 const address = server.address();
 assert(address && typeof address === "object");
 const base = "http://127.0.0.1:" + address.port;
-const worker = spawn(process.execPath, ["--import", "vite-plus/register", "server/worker.ts"], {
+const worker = spawn(process.execPath, ["server/launch-worker.ts"], {
 	stdio: "inherit",
 	env: process.env,
 });
@@ -28,12 +26,15 @@ class Browser {
 	cookies = new Map<string, string>();
 	token = "";
 	async request(url: string, form?: FormData | URLSearchParams) {
-		if (form) form.set("token", this.token);
+		if (form && !url.includes("/answers/")) form.set("token", this.token);
 		const r = await fetch(base + "/api" + url, {
 			method: form ? "POST" : "GET",
 			body: form,
 			redirect: "manual",
-			headers: { cookie: [...this.cookies].map(([k, v]) => k + "=" + v).join("; ") },
+			headers: {
+				"X-CSRF-Token": this.token,
+				cookie: [...this.cookies].map(([k, v]) => k + "=" + v).join("; "),
+			},
 		});
 		for (const line of r.headers.getSetCookie()) {
 			const v = line.split(";")[0],
@@ -138,19 +139,29 @@ try {
 		await draft("program", { role, key }, { cpp: filename });
 	await draft("zip", {}, { archive: "ordinary.zip" });
 	await draft("zip", {}, { archive: "ordinary.zip" }, 400);
-	await draft("point", { key: "invalid" }, { input_file: "invalid.in" });
+	await author.post(
+		studio + "/points",
+		{ key: "3", rev: String((await author.view(studio, "studio")).p.rev) },
+		204,
+		{ input_file: "invalid.in" },
+	);
 	await player.get("/p/1", 404);
 	await player.get(studio, 403);
+	const pointRev = (await author.view(studio, "studio")).p.rev;
+	const previewPath = studio + "/points/1/out?preview=1&rev=" + pointRev;
+	assert.equal(JSON.parse((await author.request(previewPath)).html).text.trim(), "289");
+	await player.get(previewPath, 403);
+	await draft("generate", { key: "named", generator: "gen", seed: "42" }, {}, 400);
 	const invalid = await draft("verify");
 	const rejected = await report(author, invalid);
 	assert(
 		rejected.rows?.some(
-			(row) => row.program === "validator" && row.point === "invalid" && row.actual === "输入非法",
+			(row) => row.program === "validator" && row.point === "3" && row.actual === "输入非法",
 		),
 	);
 	await draft("publish", { report: invalid.split("/").pop()! }, {}, 409);
-	console.log("PASS 非法点 invalid 被 validator 拒绝");
-	await draft("delete_case", { key: "invalid" });
+	console.log("PASS 非法点 3 被 validator 拒绝");
+	await draft("delete_case", { key: "3" });
 	const weak = await draft("verify"),
 		weakReport = await report(author, weak);
 	assert(
@@ -164,7 +175,7 @@ try {
 	);
 	await draft("publish", { report: weak.split("/").pop()! }, {}, 409);
 	console.log("PASS 缺边界时错解 AC，发布被拒绝");
-	await draft("generate", { key: "zero", generator: "gen", args: '["0"]', seed: "42" });
+	await draft("generate", { key: "2", generator: "gen", args: '["0"]', seed: "42" });
 	const pass = await draft("verify"),
 		verified = await report(author, pass);
 	assert.equal(verified.passed, true);
@@ -172,7 +183,7 @@ try {
 		verified.rows?.some(
 			(row) =>
 				row.program === "misses-zero" &&
-				row.point === "zero" &&
+				row.point === "2" &&
 				row.expected === "WA" &&
 				row.actual === "WA",
 		),
@@ -188,16 +199,16 @@ try {
 			),
 		);
 	await draft("publish", { report: pass.split("/").pop()! });
-	console.log("PASS 生成 zero 后主标程、独立 AC 解通过，错解 WA，自助发布");
+	console.log("PASS 生成 2 号点 后主标程、独立 AC 解通过，错解 WA，自助发布");
 	const publicPage = await player.get("/p/1?lang=en");
 	assert.match(publicPage, /Integer square/);
-	for (const hidden of ["misses-zero", "positive.in", "validator", "289", "std::", "覆盖不足"])
+	for (const hidden of ["misses-zero", "1.in", "validator", "289", "std::", "覆盖不足"])
 		assert(!publicPage.includes(hidden));
 	await player.get(pass, 403);
 	await player.get(pass + "/data", 403);
 	const frozen = JSON.parse(await author.get(pass + "/data"));
-	assert.equal(frozen.zero.in.trim(), "0");
-	assert.equal(frozen.zero.out.trim(), "0");
+	assert.equal(frozen["2"].in.trim(), "0");
+	assert.equal(frozen["2"].out.trim(), "0");
 	await player.get(studio + "/preview", 403);
 	await admin.post("/admin", {
 		action: "grant",
@@ -212,7 +223,7 @@ try {
 	const submission = await player.post("/p/1", { version }, 303, { cpp: "main.cpp" });
 	const wa = await player.post("/p/1", { version, code: example("misses-zero.cpp") });
 	await draft("statement", { ...statement, zh_title: "草稿新标题", time: "3" });
-	await draft("delete_case", { key: "zero" });
+	await draft("delete_case", { key: "2" });
 	await draft("publish", { report: pass.split("/").pop()! }, {}, 409);
 	assert(!(await player.get("/p/1")).includes("草稿新标题"));
 	assert.equal((await report(player, submission)).verdict, "AC");
@@ -222,6 +233,16 @@ try {
 		role: "WA",
 		key: "misses-zero",
 		code: "#include <iostream>\nint main(){std::cout << 0;}",
+	});
+	await draft("checker", {
+		checker: "custom",
+		code: `#include "testlib.h"
+int main(int argc, char **argv) {
+	registerTestlibCmd(argc, argv);
+	auto word = ouf.readWord();
+	if (word == "square") word = ouf.readWord();
+	quitf(word == ans.readWord() ? _ok : _wa, "square checker");
+}`,
 	});
 	const second = await draft("verify");
 	assert.equal((await report(author, second)).passed, true);
@@ -235,12 +256,191 @@ try {
 	const newSubmission = await player.post("/p/1", { version: v2, code: example("misses-zero.cpp") });
 	assert.equal((await report(player, newSubmission)).verdict, "AC");
 	await author.get(submission, 403);
+	const tagged = await player.post("/p/1", {
+		version: v2,
+		code: '#include <iostream>\nint main(){long long n; std::cin >> n; std::cout << "square " << n*n;}',
+	});
+	assert.equal((await report(player, tagged)).verdict, "AC");
 	assert.equal((await author.view("/history", "history")).jobs.length, 0);
-	assert.equal((await player.view("/history", "history")).jobs.length, 3);
+	assert.equal((await player.view("/history", "history")).jobs.length, 4);
 	await admin.post("/admin", { action: "remove", uid });
 	await author.get(studio, 403);
 	await author.get(pass, 403);
 	console.log("PASS 选手真实 AC/WA，版本固定、旧报告拒发、隐藏数据与报告隔离、撤权与记录隔离");
+	const first = await player.view(submission, "job");
+	const created = one("SELECT created FROM jobs WHERE id=?", first.j.id)!.created;
+	await player.post(submission + "/rejudge", {}, 403);
+	await admin.post(submission + "/rejudge", {});
+	assert.equal((await report(player, submission)).verdict, "AC");
+	assert.notEqual((await player.view(submission, "job")).j.judgement, first.j.judgement);
+	assert.equal(one("SELECT created FROM jobs WHERE id=?", first.j.id)!.created, created);
+	const self = await player.post("/p/1", {
+		version: v2,
+		operation: "selftest",
+		language: "python3",
+		input: "9",
+		code: "print(int(input())+2)",
+	});
+	assert.equal((await report(player, self)).output, "11\n");
+	console.log("PASS 重评保留提交时间并建立新评测，自测返回实际输出");
+	const offered = (await player.view("/p/1/submit", "submit")).languages;
+	assert.deepEqual(
+		offered,
+		["cpp", "c", "java", "kotlin", "python3", "cpp17", "cpp14", "java17"].map(
+			(id) => id + "@waaa-author-1",
+		),
+	);
+	const cppVersion = '#include <cstdio>\nint main(){printf("%s %ld",__VERSION__,(long)__cplusplus);}';
+	const javaVersion =
+		'public class Main {public static void main(String[] a){System.out.print(System.getProperty("java.version"));}}';
+	for (const [language, code, expected] of [
+		["", cppVersion, "13.2.0 202002"],
+		["cpp17@waaa-author-1", cppVersion, "13.2.0 201703"],
+		["cpp14@waaa-author-1", cppVersion, "13.2.0 201402"],
+		["java", javaVersion, "21.0.4"],
+		["java17@waaa-author-1", javaVersion, "17.0.17"],
+		[
+			"c",
+			'#include <stdio.h>\nint main(){printf("%s %ld",__VERSION__,(long)__STDC_VERSION__);}',
+			"13.2.0 201112",
+		],
+		["kotlin", "fun main(){print(KotlinVersion.CURRENT)}", "1.9.24"],
+		[
+			"python3",
+			"import platform; print(platform.python_version(),platform.python_implementation())",
+			"3.9.18 PyPy",
+		],
+	]) {
+		const job = await player.post("/p/1", {
+			version: v2,
+			operation: "selftest",
+			code,
+			...(language ? { language } : {}),
+		});
+		const result = await report(player, job);
+		assert.equal(result.output?.trim(), expected, JSON.stringify(result));
+	}
+	console.log("PASS 默认环境、五种主版本及三种可选版本实际编译运行");
+	await admin.post("/admin", { action: "grant", uid });
+	await draft("evaluation", { allow_python3: "on", policy: readFileSync("judge/presets/oi.yaml", "utf8") });
+	await draft("program", {
+		role: "interactor",
+		code: `#include "testlib.h"
+int main(int c,char**v){registerInteraction(c,v);std::cout<<inf.readInt()<<std::endl;tout<<ouf.readLong()<<std::endl;quitf(_ok,"received");}`,
+	});
+	await draft("checker", {
+		checker: "custom",
+		code: `#include "testlib.h"
+int main(int c,char**v){registerTestlibCmd(c,v);long long x=ouf.readLong();if(x==-1)quitp(0.5);quitf(x==ans.readLong()?_ok:_wa,"square");}`,
+	});
+	await draft("tool_test", {
+		tool: "validator",
+		key: "negative",
+		input: "-1",
+		answer: "",
+		output: "",
+		expected: "INVALID",
+	});
+	await draft("tool_test", {
+		tool: "checker",
+		key: "partial",
+		input: "3",
+		answer: "9",
+		output: "-1",
+		expected: "POINTS",
+		points: "0.5",
+	});
+	const inter = await draft("verify");
+	const report3 = await report(author, inter);
+	assert.equal(report3.passed, true, JSON.stringify(report3));
+	await draft("publish", { report: inter.split("/").pop()! });
+	const v3 = String((await player.view("/p/1", "problem")).p.published);
+	await player.post("/p/1", { version: v3, language: "cpp", code: example("main.cpp") }, 400);
+	const scored = await player.post("/p/1", {
+		version: v3,
+		language: "python3",
+		code: "input(); print(-1,flush=True)",
+	});
+	assert.equal((await report(player, scored)).scoring?.score, 50);
+	console.log("PASS 交互题独立验题、按题限制语言、Python 提交和 OI 部分分");
+	const named = new FormData();
+	named.set("version", v3);
+	named.set("language", "python3");
+	named.set("operation", "selftest");
+	named.set("input", "3");
+	named.set("entry", "solution.py");
+	named.append("sources", new Blob(["value=4"]), "helper.py");
+	named.append("sources", new Blob(["from helper import value\nprint(value+int(input()))"]), "solution.py");
+	for (let i = 2; i < 10; ++i) named.append("sources", new Blob([""]), "module" + i + ".py");
+	const ten = await player.request("/p/1", named);
+	assert.equal(ten.status, 303, ten.html);
+	assert.equal((await report(player, ten.location)).output, "7\n");
+	named.append("sources", new Blob([""]), "eleven.py");
+	assert.equal((await player.request("/p/1", named)).status, 400);
+	console.log("PASS 10 个文件保留文件名和入口，11 个文件被拒绝");
+
+	await draft("evaluation", {
+		submission_type: "answers",
+		policy: readFileSync("judge/presets/oi.yaml", "utf8"),
+	});
+	for (const key of ["interactor", "alternative", "main", "misses-zero", "gen"])
+		await draft("delete_program", { key });
+	await draft("point", { key: "2" }, { input_file: "positive.in", output_file: "positive.out" });
+	const outputOnly = await draft("verify");
+	const validation = await report(author, outputOnly);
+	assert.equal(validation.passed, true, JSON.stringify(validation));
+	await draft("publish", { report: outputOnly.split("/").pop()! });
+	const v4 = String((await player.view("/p/1", "problem")).p.published);
+	const submitPage = await player.view("/p/1/submit", "submit");
+	assert.deepEqual(submitPage.answerCases, ["1", "2"]);
+	const publicInput = await fetch(base + "/api/p/1/inputs/" + v4 + "/1");
+	assert.equal(await publicInput.text(), example("positive.in"));
+	await player.post("/p/1", { version: v4, code: "ignored" }, 400);
+	async function answers(files: [string, Blob][], expected = 201) {
+		const form = new FormData();
+		for (const [name, data] of files) form.append("answers", data, name);
+		const r = await player.request("/p/1/answers/" + v4, form);
+		assert.equal(r.status, expected, r.html);
+		return expected === 201 ? "/jobs/" + JSON.parse(r.html).job : "";
+	}
+	const correct = new Blob([example("positive.out")]);
+	const partial = await answers([["1.out", correct]]);
+	assert.equal((await report(player, partial)).scoring?.score, 50);
+	const both = await answers([
+		["2.out", correct],
+		["1.out", correct],
+	]);
+	assert.equal((await report(player, both)).verdict, "AC");
+	await admin.post(both + "/rejudge", {});
+	assert.equal((await report(player, both)).verdict, "AC");
+	const archive = execFileSync(
+		"python3",
+		[
+			"-c",
+			"import io,sys,zipfile; b=io.BytesIO(); z=zipfile.ZipFile(b,'w',zipfile.ZIP_DEFLATED); data=sys.stdin.buffer.read(); z.writestr('2.out',data); z.writestr('1.out',data); z.close(); sys.stdout.buffer.write(b.getvalue())",
+		],
+		{ input: example("positive.out") },
+	);
+	const zipped = await answers([["submission.zip", new Blob([new Uint8Array(archive)])]]);
+	assert.equal((await report(player, zipped)).verdict, "AC");
+	await answers([["other.out", correct]], 400);
+	await answers(
+		[
+			["1.out", correct],
+			["1.out", correct],
+		],
+		400,
+	);
+	await answers([["submission.zip", new Blob(["invalid"])]], 400);
+	const omitted = await answers([["2.out", new Blob(["-1"])]]);
+	assert.equal((await report(player, omitted)).scoring?.score, 25);
+	const rows = JSON.parse(
+		String(one("SELECT result FROM jobs WHERE id=?", Number(omitted.split("/").pop()))!.result),
+	).cases;
+	assert.equal(rows[0].missingOutput, true);
+	assert.equal("checker" in rows[0], true);
+	assert.equal("run" in rows[0], false);
+	console.log("PASS 工作台发布答案题，公开输入、散文件与 ZIP 满分、缺交部分分和重评");
 } finally {
 	worker.kill();
 	if (worker.exitCode === null && worker.signalCode === null) await once(worker, "exit");

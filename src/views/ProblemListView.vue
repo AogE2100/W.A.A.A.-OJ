@@ -1,11 +1,8 @@
 <script setup lang="ts">
-import { ref } from "vue";
 import type { Pages } from "../types/page.ts";
-import Form from "../components/ActionForm.vue";
 
-const props = defineProps<Pages["index"] & { canAuthor: boolean; logged: boolean }>();
-const showTags = ref(true);
-const showDrafts = ref(false);
+const props = defineProps<Pages["index"] & { logged: boolean }>();
+const showTags = defineModel<boolean>("showTags", { required: true });
 function link(changes: Record<string, string>) {
 	const params = new URLSearchParams();
 	for (const [key, value] of Object.entries({
@@ -20,27 +17,9 @@ function link(changes: Record<string, string>) {
 }
 </script>
 <template>
-	<div class="library-head">
-		<h1>公共题库</h1>
-		<div v-if="canAuthor" class="author-tools">
-			<button
-				v-if="owned.length"
-				type="button"
-				class="quiet"
-				:aria-expanded="showDrafts"
-				aria-controls="drafts"
-				@click="showDrafts = !showDrafts"
-			>
-				我的工作台
-			</button>
-			<Form target="/problems"><button>新建题目</button></Form>
-		</div>
-	</div>
-	<div v-if="canAuthor && showDrafts" id="drafts" class="draft-menu">
-		<a v-for="p in owned" :key="p.id" :href="'/studio/' + p.id"
-			>P{{ p.id }} · 草稿 r{{ p.rev }} <small>{{ p.published ? "已有正式版" : "未发布" }}</small></a
-		>
-	</div>
+	<header class="page-heading">
+		<h1>题库</h1>
+	</header>
 	<form class="finder sheet" action="/">
 		<input v-if="lang" type="hidden" name="lang" :value="lang" />
 		<div class="finder-fields">
@@ -67,7 +46,7 @@ function link(changes: Record<string, string>) {
 		</div>
 	</form>
 	<section class="sheet library-table">
-		<div class="table-caption section-bar">
+		<div class="table-caption">
 			<h2>题目列表</h2>
 			<label><input type="checkbox" v-model="showTags" /> 显示标签</label>
 		</div>
@@ -126,8 +105,6 @@ function link(changes: Record<string, string>) {
 	</section>
 </template>
 <style scoped>
-.library-head,
-.author-tools,
 .finder-actions,
 .table-caption,
 .pager {
@@ -136,37 +113,11 @@ function link(changes: Record<string, string>) {
 	gap: 14px;
 	flex-wrap: wrap;
 }
-.library-head,
 .table-caption {
 	justify-content: space-between;
 }
-.library-head {
-	margin-bottom: 18px;
-}
-.library-head h1 {
-	font-size: 32px;
-	margin: 0;
-}
-.draft-menu {
-	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
-	gap: 4px;
-	max-height: 35vh;
-	overflow: auto;
-	background: var(--paper);
-	border: 1px solid var(--line);
-	border-radius: 2px;
-	padding: 10px;
-	margin-bottom: 14px;
-}
-.draft-menu a {
-	display: block;
-	padding: 6px;
-}
-.draft-menu small {
-	color: var(--muted);
-}
 .finder {
+	margin-top: 18px;
 	padding: 16px 22px 12px;
 }
 .finder-fields {
@@ -202,18 +153,18 @@ function link(changes: Record<string, string>) {
 	overflow: hidden;
 }
 .table-caption {
+	background: var(--canvas);
+	padding-bottom: 8px;
+	border-bottom: 2px solid var(--ink);
 	margin-bottom: var(--table-heading-gap);
 }
 .table-caption h2,
 .table-caption label {
 	margin: 0;
 }
-.table-caption h2 {
-	font-size: 26px;
-}
 .table-caption label {
 	font-weight: 400;
-	color: var(--canvas);
+	color: var(--muted);
 }
 .library-table th,
 .library-table td {
@@ -274,12 +225,6 @@ function link(changes: Record<string, string>) {
 	font-size: 14px;
 }
 @media (max-width: 600px) {
-	.library-head {
-		gap: 8px;
-	}
-	.library-head h1 {
-		font-size: 26px;
-	}
 	.finder {
 		padding: 14px;
 	}
@@ -303,9 +248,6 @@ function link(changes: Record<string, string>) {
 	}
 	.library-table th {
 		white-space: nowrap;
-	}
-	.author-tools {
-		gap: 8px;
 	}
 	.rate small {
 		white-space: nowrap;

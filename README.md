@@ -1,32 +1,31 @@
 # W.A.A.A. OJ
 
-校内单站点，首批提供 C++17 标准输入输出题。Vue 3 单文件组件提供出题、试评、发布与提交页面。Vite+ 管理安装、开发、检查、测试、构建及项目任务。业务层使用 TypeScript 模块化单体，另起一个 TypeScript worker。两个进程在同一台主机共享 SQLite 数据库。实现顺序见 [PLAN.md](PLAN.md)。
+Vue 3 和 Express 提供出题、发布、提交和结果页面。Linux 上的 C++17 worker 消费 SQLite 队列，使用 IOI isolate 运行编译器、选手程序、出题程序和 checker。
+
+## 项目设计参考
+
+PC²（Programming Contest Control system）是 W.A.A.A. OJ 的首要参考项目。设计比赛中的提交、评测、重评、裁判复核和榜单流程时，优先对照 PC² 的文档与源码。代码题每次接受 1–10 个源文件，合为一份程序评测。提交答案题参考 [UOJ 的提交答案题](https://uoj.ac/problem/85)，公开输入，选手按点提交 .out 文件或 ZIP，由本题 checker 判定。[PC² 官方文档](https://pc2ccs.github.io/) · [PC² 源码](https://github.com/pc2ccs/pc2v9)
 
 ## 启动
 
-需要全局 Vite+ CLI（vp）和可访问 Linux Docker Engine 的 Docker CLI。本次在 Apple Silicon、Node.js 26.13.1 和专用 Colima Linux 虚拟机上验收。容器运行时须支持 cgroups、内存和进程数限制。编译镜像包含 g++、sh 及 GNU coreutils。普通启动过程只监听回环地址。
+以下命令在装有 Vite+ CLI 的 Ubuntu 24.04 Linux 主机上执行。Web 和 worker 共用本地的 `OJ_HOME`（默认 `instance/`）。评测主机需要启用 cgroup v2，安装上游 isolate 2.7 并启动 isolate.service。安装说明见 [IOI isolate](https://github.com/ioi/isolate/tree/v2.7)。
 
 ```sh
+sudo apt install curl unzip bzip2 build-essential cmake libsqlite3-dev nlohmann-json3-dev libyaml-cpp-dev
+sudo bash judge/install-toolchains.sh
+cmake -S judge -B judge/build -DCMAKE_BUILD_TYPE=Release
+cmake --build judge/build --parallel
 vp env install
 vp install --frozen-lockfile
 vp build
-docker pull gcc:14-bookworm
+vp run admin admin
 ```
 
-已有本次验收用的 Mac 环境时，先在终端执行下面三行即可使用已导入的镜像。第一行指向本次下载的临时工具。如果系统已安装 Colima 和 Docker CLI，可以使用系统版本。新机器可以通过 Homebrew 安装 colima 和 docker，再创建同名 profile。
+指定版本只安装在 Linux 评测机。脚本将出题工具链放在 `/usr/local/lib/waaa-author-1`，将选手的额外 JDK 放在 `/usr/local/lib/waaa-jdk-17.0.17`。macOS 上开发网页和业务后端只需项目的 Node/Vite+ 环境；本地测试真实评测时，在专用 Linux 虚拟机执行上述评测机步骤。已有站点若需重放使用系统编译器的历史提交，应保留相应环境。
+
+管理员初始化从标准输入读取密码。分别运行以下两个进程，浏览器打开 [本地站点](http://127.0.0.1:8080)。Web 端口使用 `PORT` 设置。worker 使用 `OJ_JUDGE` 指定其他位置的可执行文件。
 
 ```sh
-export PATH="/private/tmp/waaa-tools/bin:$PATH"
-colima start --profile waaa --cpu 2 --memory 3 --disk 12 --vm-type vz --mount none --activate=false --ssh-config=false
-export DOCKER_HOST="unix://$HOME/.colima/waaa/docker.sock"
-```
-
-首次在仓库根目录创建管理员。以下为 zsh 命令，密码从标准输入读取。将 Web 和 worker 分别运行于两个终端，两个终端都从仓库根目录启动。worker 终端需要上面的 Docker 环境变量。
-
-```sh
-read -rs 'OJ_ADMIN_PASSWORD?管理员密码（至少 8 位） '
-printf '%s\n' "$OJ_ADMIN_PASSWORD" | vp run admin admin
-unset OJ_ADMIN_PASSWORD
 vp run start
 ```
 
@@ -34,7 +33,9 @@ vp run start
 vp run worker
 ```
 
-浏览器打开 [本地站点](http://127.0.0.1:8080)。管理员在「管理」创建单次邀请码，用户注册后，管理员可以在同页授予或撤回出题权限。出题人自行在工作台发布。通过 `PORT` 可修改 Web 端口。通过 `OJ_HOME` 可指定两个进程共同使用的数据目录，默认 `instance/`。停止 Web 和 worker 后可用 `colima stop --profile waaa` 关闭验收虚拟机。
+旧的正式版本保留其已有的镜像与比较规则。已有旧版本提交的部署可同时启动 `vp run worker:legacy`，并保留这些版本对应的 Docker 镜像。题目在工作台重新验题和发布后使用原生评测机。
+
+评测机的 box 文件系统开启磁盘配额后，设置 `OJ_BOX_QUOTA=块数,文件节点数` 可对每个隔离环境限制磁盘占用。该参数直接传给 isolate 的初始化步骤。
 
 ## 开发环境与依赖
 
@@ -46,19 +47,19 @@ vp run worker
 
 在仓库根目录分别执行 `vp run api:dev` 和 `vp dev`，打开开发服务器打印的回环地址（默认 5173），即可热更新 Vue 页面。Vite 将 /api 请求代理给本地 Express（默认 8080），登录和表单使用同源会话。要执行评测，还需启动 `vp run worker`。生产模式执行 `vp build` 后，`vp run start` 从同一 Express 端口提供页面与 API。
 
-项目根目录使用 create-vue 的应用布局。浏览器从 `index.html` 加载 `src/main.ts`。页面放在 `src/views/`，可复用组件放在 `src/components/`，样式放在 `src/assets/`，按原名发布的静态文件放在 `public/`。Express 与评测 worker 位于 `server/`，跨端题目类型位于 `shared/`。
+项目根目录使用 create-vue 的应用布局。浏览器从 `index.html` 加载 `src/main.ts`。页面放在 `src/views/`，可复用组件放在 `src/components/`，样式放在 `src/assets/`，按原名发布的静态文件放在 `public/`。Express 位于 `server/`，评测 worker 位于 `judge/`，跨端题目类型位于 `shared/`。
 
 Vue 根组件在 [src/App.vue](src/App.vue)，出题工作台在 [src/views/StudioView.vue](src/views/StudioView.vue)，工具链配置在 [vite.config.ts](vite.config.ts)。安装 vp 的步骤见 [Vite+ 官方指南](https://viteplus.dev/guide/)。
 
 ## 页面布局
 
-左侧导航从上至下为主页、比赛、题库、题单、提交。比赛与题单在下一阶段开放。主页使用 `/home`，公共题库沿用 `/`。点击栏底头像可打开账号菜单，管理员可从中进入站点管理。
+左侧导航从上至下为主页、比赛、题库、题单、提交。比赛与题单在下一阶段开放。主页使用 `/home`，公共题库沿用 `/`。点击栏底头像可打开账号菜单，管理员可从中进入站点管理。退出登录位于「选项」中。
 
 | 页面             | 内容位置                                                                                                 | 按钮位置                                                                           |
 | ---------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| 公共题库         | 顶部依次显示页名、筛选区和全宽题表。关键词、标签、个人状态可组合筛选，按题号顺序分页。                   | 搜索和清除筛选放在结果数右侧；有出题权限的用户在页名旁进入工作台或新建题目。       |
+| 公共题库         | 顶部依次显示页名、筛选区和全宽题表。关键词、标签、个人状态可组合筛选，按题号顺序分页。                   | 搜索和清除筛选放在结果数右侧；新建与维护题目统一从左侧「出题」进入。               |
 | 题目与预览       | 题面按单列阅读，样例输入、输出纵向排列。右栏显示题目编号、提供者、提交统计、标签及本人最近五次正式提交。 | 题首的「提交代码」进入该正式版本的独立提交页，可粘贴源码或选择文件。               |
-| 出题工作台       | 顶部显示当前修订与双语预览，左栏目录定位题面、程序、数据和验题，右栏编辑。窄屏目录移到表单上方。         | 保存和上传按钮跟随各自表单。验题与发布位于最后一节，发布按钮绑定同修订的通过报告。 |
+| 出题工作台       | 顶部显示题名、修订及双语预览；横向导航切换概览、题面、评测配置、出题程序、检查器、测试数据和验题与发布。 | 保存和上传按钮跟随各自表单。验题与发布位于最后一节，发布按钮绑定同修订的通过报告。 |
 | 我的提交与结果   | 历史页按行排列题号、版本、时间及状态。结果页先显示判定，再展示诊断或验题明细。                           | 提交编号进入详情，结果下方返回题目或工作台。                                       |
 | 登录、注册与管理 | 账号表单居中单列；管理页分为邀请码、出题授权两个面板。                                                   | 账号确认按钮铺满表单宽度，撤销或撤回紧邻具体对象。                                 |
 
@@ -72,38 +73,19 @@ Vue 根组件在 [src/App.vue](src/App.vue)，出题工作台在 [src/views/Stud
 
 [example](example) 包含这道题的全部 C++ 源码、单点文件和 ZIP。下表可手动执行，也有自动验收脚本。
 
-| 步骤 | 网页操作                                                                                                                                                                      | 应观察到的结果                                                                                                               |
-| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| 1    | 新建草稿，中文标题填「整数平方」，描述填「给定 0 到 100000 的整数 n，输出 n 的平方」。英文仅填标题 Integer square。公共样例填 2 和 4。保存并切换英文预览。                    | 同一题号显示英文标题和中文描述。                                                                                             |
-| 2    | 依次保存 main.cpp、validator.cpp、alternative.cpp、misses-zero.cpp、generator.cpp。用途依次选主标程、输入校验器、AC、WA、生成器；后三个命名为 alternative、misses-zero、gen。 | 草稿包含五份程序。                                                                                                           |
-| 3    | 导入 ordinary.zip，其中有 positive.in 和 positive.out。再将 invalid.in 作为单点 invalid 上传。点击验证。                                                                      | validator 对 invalid 报输入非法，报告提供约束诊断。                                                                          |
-| 4    | 删除 invalid 再验证。                                                                                                                                                         | positive 的已提供答案得到核对。错解在整题得到 AC，报告显示覆盖不足，禁止发布。                                               |
-| 5    | 加入生成点 zero，选 gen，参数填 `["0"]`，种子填 42。再验证。                                                                                                                  | gen 收到两个参数 0 和 42，生成输入 0。主标程补齐答案 0。两份正确解 AC，错解在 zero 得到 WA。通过报告可查看验过的输入与答案。 |
-| 6    | 通过工作台发布，以选手账号打开题面，分别提交 main.cpp 和 misses-zero.cpp。                                                                                                    | 选手得到 AC 和 WA，两次提交均显示绑定的正式版本。                                                                            |
-| 7    | 修改草稿时限或删除 zero，再尝试用旧报告发布。                                                                                                                                 | 服务端拒绝旧报告；公共题面、正式数据和历史提交保留原版本。                                                                   |
+| 步骤 | 网页操作                                                                                                                                                                      | 应观察到的结果                                                                                                                |
+| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| 1    | 新建草稿，中文标题填「整数平方」，描述填「给定 0 到 100000 的整数 n，输出 n 的平方」。英文仅填标题 Integer square。公共样例填 2 和 4。保存并切换英文预览。                    | 同一题号显示英文标题和中文描述。                                                                                              |
+| 2    | 依次保存 main.cpp、validator.cpp、alternative.cpp、misses-zero.cpp、generator.cpp。用途依次选主标程、输入校验器、AC、WA、生成器；后三个命名为 alternative、misses-zero、gen。 | 草稿包含五份程序。                                                                                                            |
+| 3    | 导入 ordinary.zip，其中有 1.in 和 1.out。再将 invalid.in 作为单点 3 上传。点击验证。                                                                                          | validator 对 3 号点报输入非法，报告提供约束诊断。                                                                             |
+| 4    | 删除 3 号点 再验证。                                                                                                                                                          | 1 号点的已提供答案得到核对。错解在整题得到 AC，报告显示覆盖不足，禁止发布。                                                   |
+| 5    | 加入生成点 2，选 gen，参数填 `["0"]`，种子填 42。再验证。                                                                                                                     | gen 收到两个参数 0 和 42，生成输入 0。主标程补齐答案 0。两份正确解 AC，错解在 2 号点得到 WA。通过报告可查看验过的输入与答案。 |
+| 6    | 通过工作台发布，以选手账号打开题面，分别提交 main.cpp 和 misses-zero.cpp。                                                                                                    | 选手得到 AC 和 WA，两次提交均显示绑定的正式版本。                                                                             |
+| 7    | 修改草稿时限或删除 2 号点，再尝试用旧报告发布。                                                                                                                               | 服务端拒绝旧报告；公共题面、正式数据和历史提交保留原版本。                                                                    |
 
-## 验题与版本
+## 评测系统说明
 
-- 邀请码在注册事务中消耗。账号角色与出题授权分开存储，每次访问维护页面、预览、报告或数据快照都会检查题目归属与当前授权。
-- 保存时检查草稿修订号，过期表单返回 409。验题任务在入队时复制草稿，每次保存均须重新验证。主标程、validator、至少一份 WA 解及至少一个测试点为本阶段的发布条件。
-- 单点上传、平铺 ZIP 的同名 .in/.out、带参数和种子的生成点均使用 UTF-8。单文件上限 256 KiB，每题最多 64 点和 16 份程序。生成器应由作者按种子确定性生成；程序接收参数数组，最后一项为种子。
-- worker 校验输入后核对或补齐答案，再以选手使用的编译和逐点比较逻辑试跑参考解。比较按空白分词。WA 解须至少有一处答案不符，其余点只允许 AC 或 WA。编译错误、超时、运行错误、输出超限、基础设施错误都会阻止发布。
-- 通过的任务保存已生成的数据、答案、程序、题面、限制和编译镜像 ID。发布事务核对题号及修订号并建立只读正式版本。提交表单同时核对读题时的版本，选手任务始终按绑定版本取数据。重跑验题与选手记录使用不同任务类型。
-- SQLite 队列持久化排队、运行中、完成状态。worker 独占另一 SQLite 文件的进程锁，启动时重新排队上次中断的任务。评测基础设施出错会留下 SE；保留历史版本用到的本地 GCC 镜像，按镜像 ID 执行。Web 与 worker 都需要访问站点数据库，只有 worker 需要容器引擎权限。
-
-## 复用与部署边界
-
-| 组件                                                                                  | 负责的部分                                                                                | 本项目负责的部分与部署约束                                                                                                                                                       |
-| ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Express、Multer、cookie-session（MIT），yauzl（MIT）                                  | HTTP、表单和上传、签名会话、ZIP 流式解压                                                  | 本项目处理权限、CSRF、修订、导入冲突和解压限额。分发依赖时保留各包声明。                                                                                                         |
-| Vue 3、Vite+、官方 Vue 插件（MIT）                                                    | 响应式页面、组件编译、前端开发及生产构建                                                  | 开发服务代理同源 /api 请求；正式运行由 Express 提供 dist/assets 和页面入口。                                                                                                     |
-| Node.js 的 node:sqlite，SQLite 核心为公有领域                                         | 本机数据库、事务与文件锁                                                                  | 本项目管理表结构、快照和队列。数据库及 WAL 放在本机持久目录。                                                                                                                    |
-| Moby / Docker Engine（Apache-2.0），macOS 验收使用 Colima（MIT）与 Lima（Apache-2.0） | Linux 命名空间、cgroups、容器生命周期；Mac 上提供 Linux 虚拟机                            | worker 为每次编译和每次运行创建独立容器。运行时使用非 root UID、默认 seccomp、禁网、只读根目录、零 capability 和有上限的 tmpfs。不向容器挂载数据库、宿主机目录或 Docker socket。 |
-| 官方 GCC 镜像                                                                         | C++17 编译器及运行库；GCC 使用 GPL，libstdc++ 适用 GPLv3 及 GCC Runtime Library Exception | 镜像由运行环境单独获取，业务层调用进程接口。镜像中 Debian 软件包各有许可；再分发镜像时须核对各包声明和源码提供义务。                                                             |
-
-运行时单任务单核，最多 32 个进程、48 MiB 临时文件系统。运行时限 1–10 秒，内存 32–512 MiB，标准输出和错误流受宿主捕获上限约束。编译另用 25 秒、768 MiB 配额。每次运行仅传入该程序和当前点输入，答案由 worker 在容器外比较。选手页仅返回判定与本次源码的编译诊断。容器在 Linux 中共享虚拟机或主机内核，维护者应将评测引擎放在专用机器或虚拟机并维护其补丁。
-
-组件资料见 [Docker 资源限制](https://docs.docker.com/engine/containers/resource_constraints/)、[Moby](https://github.com/moby/moby)、[Colima](https://github.com/abiosoft/colima)、[Lima](https://github.com/lima-vm/lima)、[SQLite 许可](https://www.sqlite.org/copyright.html)、[GCC 官方镜像](https://hub.docker.com/_/gcc) 和 [libstdc++ 许可](https://gcc.gnu.org/onlinedocs/libstdc++/manual/license.html)。
+网页左侧的「帮助」打开公开页面 `/help`，默认展示[评测系统说明](docs/judging.html)。页面顶部可切换文档。新增文档时，在 `docs/` 下添加 HTML 片段，以第一个 `h1` 为文档标题；构建后可通过 `/help?doc=文件名`（不含扩展名）直接访问。文档包含提交与自测、判定速查、验题与发布、评测规则以及重评与复现。多轮校验协议参考 [ICPC Problem Package Format](https://icpc.io/problem-package-format/spec/2025-09.html#multi-pass-validation)，评分模板见 [judge/presets](judge/presets)。
 
 ## 测试
 
@@ -117,11 +99,12 @@ vp exec playwright install chromium --only-shell
 vp run browser
 ```
 
-- `check` 运行格式、lint 和 TypeScript 检查；另以 vp run types 检查 Vue 模板及组件属性。`test` 用故障注入覆盖预期 WA 的程序出现 CE、SE、RE、TLE、OLE 时的发布门槛。
-- `acceptance` 使用临时 SQLite、真实 HTTP 表单、独立 worker 与 Docker。覆盖邀请码消耗/撤销、双语回退、单点与 ZIP、生成补点、报告及数据访问控制、撤回权限、历史隔离、拒发旧报告、发布第二版后同一份代码从 WA 变为 AC、旧版结果保留。
-- `browser` 使用独立的临时站点、Chromium 和真实 Docker，点击网页完成两次失败验题、补点、自助发布与选手首次 AC。两项集成测试均需预先准备镜像。本次测试的浏览器缓存在 `/private/tmp/waaa-browser/cache`，本机可设置 `PLAYWRIGHT_BROWSERS_PATH` 复用。
-- 示例和验收使用临时账号。正常站点启动后由管理员自行设置密码。测试结束后临时站点关闭并清理数据。
+原生集成测试在已安装 isolate、语言运行时且 isolate.service 运行的 Linux 主机执行。
 
-## 后续范围
+```sh
+python3 judge/test_native.py judge/build/waaa-judge
+```
 
-下一阶段实现有序公共题单及个人 AC 进度，然后实现三人队报名、比赛固定题目版本、ICPC 罚时和榜单。当前完成单机单 worker 的普通题通路。峰值内存与精确 CPU 耗时展示、批量重判、比赛负载压测、断电及备份恢复演练尚待完成。
+`acceptance` 在临时数据库上通过 HTTP 验证出题、拒发、正式发布、选手提交、自测与重评。`browser` 用 Chromium 走网页表单，两者都需要原生 worker。`verify` 执行格式检查、类型检查、单元测试和前端构建。
+
+内置 checker 及 testlib.h 来自 [testlib 4f3df1d](https://github.com/MikeMirzayanov/testlib/tree/4f3df1d02ff0d5c8c29195b3c7dbec6db45118df)，上游许可随源码保存在 vendor/testlib/LICENSE。
