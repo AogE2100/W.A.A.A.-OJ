@@ -1,5 +1,5 @@
 import { personalRating, memberAverage } from "./rating.ts";
-import { Router } from "express";
+import { Router, type Response } from "express";
 import { all, one, reject, run, tx } from "./store.ts";
 import { externalViewer, page, logged } from "./pages.ts";
 
@@ -24,7 +24,8 @@ export function problemNumbers(value: unknown) {
 export const captainTeams = (uid: number) =>
 	all("SELECT id,name FROM teams WHERE disbanded=0 AND captain=? ORDER BY id", uid);
 const listsFrom = `FROM problem_lists l LEFT JOIN teams t ON t.id=l.team
-	WHERE (l.team IS NULL OR EXISTS(SELECT 1 FROM team_members m WHERE m.team=l.team AND m.user=? AND m.joined=1))`;
+	LEFT JOIN team_members m ON m.team=l.team AND m.user=? AND m.joined=1
+	WHERE (l.team IS NULL OR (t.disbanded=0 AND (l.team_public=1 OR m.joined=1)))`;
 export const versionTitle =
 	"coalesce(nullif(json_extract(v.data,'$.' || json_extract(v.data,'$.default') || '.title'),''),nullif(json_extract(v.data,'$.zh.title'),''),json_extract(v.data,'$.en.title'))";
 const membership = `FROM teams t JOIN team_members m ON m.team=t.id WHERE t.disbanded=0 AND m.user=?`;
@@ -131,31 +132,45 @@ teamsLists.post(["/teams", "/teams/:tid"], (req, res) => {
 	});
 	res.redirect(303, destination);
 });
+function listAccess(res: Response, id: number) {
+	const user = res.locals.g.user;
+	const list =
+		one(`SELECT l.*,t.name AS teamName,t.captain,m.joined ${listsFrom} AND l.id=?`, user?.id ?? 0, id) ??
+		reject("题单不存在", 404);
+	const owner = list.owner === user?.id;
+	const canChangeVisibility = list.team != null && !!list.joined && owner;
+	const canEdit =
+		list.team != null
+			? !!list.joined && (owner || list.captain === user?.id)
+			: !!(user?.admin || (!externalViewer(res) && user?.author && owner));
+	return { list, canEdit, canChangeVisibility };
+}
+function teamVisibility(value: unknown, current: number) {
+	if (value === undefined) return current;
+	if (value === "private") return 0;
+	if (value === "public") return 1;
+	return reject("题单可见范围无效");
+}
 teamsLists.get("/lists", (_req, res) => {
 	const uid = res.locals.g.user?.id ?? 0;
 	page(res, "lists", {
 		items: all(
-			`SELECT l.id,l.title,t.name AS team,(SELECT count(*) FROM list_problems p JOIN problems item ON item.id=p.problem WHERE p.list=l.id AND (?=0 OR item.external_open=1)) AS total,
-				(SELECT count(*) FROM list_problems p WHERE p.list=l.id AND EXISTS
+			`SELECT l.id,l.title,t.name AS team,l.team_public AS teamPublic,(SELECT count(*) FROM list_problems p JOIN problems item ON item.id=p.problem WHERE p.list=l.id AND (?=0 OR item.external_open=1)) AS total,
+				(SELECT count(*) FROM list_problems p JOIN problems item ON item.id=p.problem WHERE p.list=l.id AND (?=0 OR item.external_open=1) AND EXISTS
 					(SELECT 1 FROM jobs j WHERE j.problem=p.problem AND j.user=? AND j.kind='submit' AND j.state='done' AND json_extract(j.result,'$.verdict')='AC')) AS solved
 				${listsFrom} ORDER BY l.id DESC`,
+			Number(externalViewer(res)),
 			Number(externalViewer(res)),
 			uid,
 			uid,
 		),
-		teams: captainTeams(uid),
-		canPublic: !!(res.locals.g.user?.author || res.locals.g.user?.admin),
+		teams: all(`SELECT t.id,t.name ${membership} AND m.joined=1 ORDER BY t.id`, uid),
+		canPublic: !externalViewer(res) && !!(res.locals.g.user?.author || res.locals.g.user?.admin),
 	});
 });
 teamsLists.get("/lists/:lid", (req, res) => {
 	const uid = res.locals.g.user?.id ?? 0;
-	const list =
-		one(`SELECT l.*,t.name AS teamName,t.captain ${listsFrom} AND l.id=?`, uid, Number(req.params.lid)) ??
-		reject("题单不存在", 404);
-	const canEdit =
-		list.team != null
-			? list.captain === uid
-			: !!(res.locals.g.user?.admin || (res.locals.g.user?.author && list.owner === uid));
+	const { list, canEdit, canChangeVisibility } = listAccess(res, Number(req.params.lid));
 	const problems = all(
 		`SELECT p.id,${versionTitle} AS title,
 		exists(SELECT 1 FROM jobs j WHERE j.problem=p.id AND j.user=? AND j.kind='submit' AND json_extract(j.result,'$.verdict')='AC') AS solved
@@ -164,54 +179,76 @@ teamsLists.get("/lists/:lid", (req, res) => {
 		list.id,
 		Number(externalViewer(res)),
 	);
-	page(res, "list", { list, canEdit, problems });
+	page(res, "list", { list, canEdit, canChangeVisibility, problems });
 });
 teamsLists.post(["/lists", "/lists/:lid"], (req, res) => {
 	const uid = logged(res),
 		user = res.locals.g.user;
 	const id = tx(() => {
 		let lid: number;
-		const name = title(req.body.title),
-			ids = problemNumbers(req.body.problems);
+		const name = title(req.body.title);
+		const external = Number(externalViewer(res));
+		const ids =
+			typeof req.body.problems === "string" && !req.body.problems.trim()
+				? []
+				: problemNumbers(req.body.problems);
 		if (req.params.lid) {
 			lid = Number(req.params.lid);
-			const list =
-				one(
-					"SELECT l.*,t.captain,t.disbanded FROM problem_lists l LEFT JOIN teams t ON t.id=l.team WHERE l.id=?",
-					lid,
-				) ?? reject("题单不存在", 404);
-			if (
-				list.team != null
-					? list.captain !== uid || list.disbanded
-					: !(user.admin || (user.author && list.owner === uid))
-			)
-				reject("无权维护题单", 403);
+			const { list, canEdit, canChangeVisibility } = listAccess(res, lid);
+			if (!canEdit) reject("无权维护题单", 403);
+			if (req.body.visibility !== undefined && !canChangeVisibility)
+				reject("只有团队题单创建人可以修改可见范围", 403);
 			if (
 				!run(
-					"UPDATE problem_lists SET title=?,revision=revision+1 WHERE id=? AND revision=?",
+					"UPDATE problem_lists SET title=?,team_public=?,revision=revision+1 WHERE id=? AND revision=?",
 					name,
+					teamVisibility(req.body.visibility, Number(list.team_public)),
 					lid,
 					Number(req.body.rev),
 				).changes
 			)
 				reject("题单已更新，请刷新", 409);
-			run("DELETE FROM list_problems WHERE list=?", lid);
 		} else {
 			const team = req.body.team ? Number(req.body.team) : null;
 			if (team !== null) {
-				if (!one("SELECT id FROM teams WHERE disbanded=0 AND id=? AND captain=?", team, uid))
-					reject("仅队长可以创建队内题单", 403);
-			} else if (!user.author && !user.admin) reject("创建公共题单需要出题权限", 403);
+				if (!one(`SELECT t.id ${membership} AND m.joined=1 AND t.id=?`, uid, team))
+					reject("只有已加入该队伍的成员可以创建团队题单", 403);
+			} else {
+				if (external || (!user.author && !user.admin)) reject("创建公共题单需要出题权限", 403);
+				if (req.body.visibility !== undefined) reject("站点公共题单不设队内可见范围");
+			}
 			lid = Number(
-				run("INSERT INTO problem_lists(title,owner,team) VALUES(?,?,?)", name, uid, team)
-					.lastInsertRowid,
+				run(
+					"INSERT INTO problem_lists(title,owner,team,team_public) VALUES(?,?,?,?)",
+					name,
+					uid,
+					team,
+					teamVisibility(req.body.visibility, 0),
+				).lastInsertRowid,
 			);
 		}
-		for (const [i, pid] of ids.entries()) {
-			if (!one("SELECT id FROM problems WHERE id=? AND published IS NOT NULL", pid))
+		for (const pid of ids)
+			if (
+				!one(
+					"SELECT id FROM problems WHERE id=? AND published IS NOT NULL AND (?=0 OR external_open=1)",
+					pid,
+					external,
+				)
+			)
 				reject("题库中没有 P" + pid);
-			run("INSERT INTO list_problems VALUES(?,?,?)", lid, pid, i);
+		if (req.params.lid) {
+			// An external editor only submits the visible rows. Keep any school-only problems in place.
+			if (external) {
+				for (const row of all(
+					"SELECT lp.problem,lp.position FROM list_problems lp JOIN problems p ON p.id=lp.problem WHERE lp.list=? AND p.external_open=0 ORDER BY lp.position",
+					lid,
+				))
+					ids.splice(Number(row.position), 0, Number(row.problem));
+			}
+			run("DELETE FROM list_problems WHERE list=?", lid);
 		}
+		if (!ids.length) reject("请按顺序填写题号");
+		for (const [i, pid] of ids.entries()) run("INSERT INTO list_problems VALUES(?,?,?)", lid, pid, i);
 		return lid;
 	});
 	res.redirect(303, "/lists/" + id);

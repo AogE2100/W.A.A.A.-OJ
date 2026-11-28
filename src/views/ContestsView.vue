@@ -85,6 +85,13 @@ function cellText(cell: Pages["contest"]["standings"][number]["cells"][number] |
 						<option value="1">对外开放</option>
 					</select></label
 				>
+				<label
+					>报名方式<select name="moderated" required>
+						<option value="" disabled selected>请选择报名方式</option>
+						<option value="0">直接报名</option>
+						<option value="1">管理员批准后参赛</option>
+					</select></label
+				>
 				<label><input type="checkbox" name="rated" value="1" /> 计入 Rating（发布后锁定）</label>
 				<div class="activity-times">
 					<label>开始时间<input type="datetime-local" v-model="start" required /></label>
@@ -123,9 +130,22 @@ function cellText(cell: Pages["contest"]["standings"][number]["cells"][number] |
 			{{ detail.event.externalOpen ? "对外开放比赛" : "内部比赛" }} ·
 			{{ detail.event.rated ? "计分赛" : "练习赛" }}
 		</p>
+		<p>
+			{{ detail.event.moderated ? "报名需管理员批准" : "直接报名" }}
+			<a v-if="detail.admin" :href="'/contests/' + detail.event.id + '/registrations'">报名管理</a>
+		</p>
 		<section v-if="detail.mine" class="sheet activity-section">
 			<h2>我的报名</h2>
-			<p>{{ detail.mine.name }} · {{ detail.members.map((m) => m.name).join("、") }}</p>
+			<p>
+				{{
+					detail.mine.status === "pending"
+						? "待批准"
+						: detail.mine.status === "cancelled"
+							? "已取消"
+							: "已报名"
+				}}
+				· {{ detail.mine.name }} · {{ detail.members.map((m) => m.name).join("、") }}
+			</p>
 		</section>
 		<section v-else-if="detail.phase === 'before'" class="sheet activity-section">
 			<h2>报名</h2>

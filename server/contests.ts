@@ -10,7 +10,7 @@ const eventFrom = "FROM contests c JOIN contest_settings s ON s.contest=c.id";
 function event(id: number) {
 	const row =
 		one(
-			`SELECT c.id,c.name,c.starts_at,s.ends_at,s.freeze_minutes,s.external_open,EXISTS(SELECT 1 FROM rated_contests WHERE contest=c.id) AS rated ${eventFrom} WHERE c.id=?`,
+			`SELECT c.id,c.name,c.starts_at,s.ends_at,s.freeze_minutes,s.external_open,EXISTS(SELECT 1 FROM moderated_contests WHERE contest=c.id) AS moderated,EXISTS(SELECT 1 FROM rated_contests WHERE contest=c.id) AS rated ${eventFrom} WHERE c.id=?`,
 			id,
 		) ?? reject("比赛不存在", 404);
 	return {
@@ -21,6 +21,7 @@ function event(id: number) {
 		freeze: Number(row.freeze_minutes),
 		externalOpen: !!row.external_open,
 		rated: !!row.rated,
+		moderated: !!row.moderated,
 	};
 }
 function visibleEvent(id: number, res: Response) {
@@ -41,7 +42,7 @@ export function problemAccessLocked(pid: number) {
 }
 const entryFor = (contest: number, user: number) =>
 	one(
-		"SELECT e.id,e.name FROM contest_roster r JOIN contest_entries e ON e.id=r.entry WHERE r.contest=? AND r.user=?",
+		"SELECT e.id,e.name,(SELECT status FROM registration_status WHERE entry=e.id) AS status FROM contest_roster r JOIN contest_entries e ON e.id=r.entry WHERE r.contest=? AND r.user=?",
 		contest,
 		user,
 	);
@@ -56,7 +57,8 @@ export function contestAccess(contest: unknown, pid: number, res: Response, subm
 	}
 	const e = visibleEvent(Number(contest), res),
 		now = Math.floor(Date.now() / 1000);
-	const entry = entryFor(e.id, res.locals.g.user?.id ?? 0);
+	const registration = entryFor(e.id, res.locals.g.user?.id ?? 0);
+	const entry = registration?.status ? undefined : registration;
 	if (submission && (!entry || now < e.start || now >= e.end)) reject("仅已报名成员可在比赛期间提交", 403);
 	if (now < e.end && !res.locals.g.user?.admin && (now < e.start || !entry)) reject("赛题暂未开放", 403);
 	const cp =
@@ -101,7 +103,7 @@ export function reserved(pid: number) {
 }
 export function finishedContests(uid: number) {
 	return all(
-		`SELECT c.id,c.name,c.starts_at AS started,s.ends_at AS ratedAt,r.entry,rc.rating_after,rc.delta ${eventFrom} JOIN contest_roster r ON r.contest=c.id LEFT JOIN rating_changes rc ON rc.contest=c.id AND rc.user=r.user WHERE r.user=? AND s.ends_at<=unixepoch()`,
+		`SELECT c.id,c.name,c.starts_at AS started,s.ends_at AS ratedAt,r.entry,rc.rating_after,rc.delta ${eventFrom} JOIN contest_roster r ON r.contest=c.id LEFT JOIN rating_changes rc ON rc.contest=c.id AND rc.user=r.user WHERE r.user=? AND r.entry NOT IN (SELECT entry FROM registration_status) AND s.ends_at<=unixepoch() ORDER BY c.starts_at DESC,c.id DESC`,
 		uid,
 	).map((c) => ({
 		id: c.id,
@@ -121,7 +123,7 @@ contests.get("/contests", (_req, res) => {
 		now: Math.floor(Date.now() / 1000),
 		items: all(
 			`SELECT c.id,c.name,c.starts_at AS start,s.ends_at AS end,s.external_open AS externalOpen,EXISTS(SELECT 1 FROM rated_contests WHERE contest=c.id) AS rated,
-		(SELECT count(*) FROM contest_entries e WHERE e.contest=c.id) AS entries ${eventFrom} WHERE ?=0 OR s.external_open=1 ORDER BY c.starts_at DESC`,
+		(SELECT count(*) FROM contest_entries e WHERE e.contest=c.id AND e.id NOT IN (SELECT entry FROM registration_status)) AS entries ${eventFrom} WHERE ?=0 OR s.external_open=1 ORDER BY c.starts_at DESC`,
 			Number(externalViewer(res)),
 		),
 	});
@@ -154,6 +156,7 @@ contests.post("/contests", (req, res) => {
 			minutes,
 			accessValue(req.body.externalOpen),
 		);
+		if (accessValue(req.body.moderated ?? "0")) run("INSERT INTO moderated_contests VALUES(?)", cid);
 		const rated = req.body.rated ?? "0";
 		if (rated !== "0" && rated !== "1") reject("计分选项无效");
 		if (rated === "1") run("INSERT INTO rated_contests(contest) VALUES(?)", cid);
@@ -210,9 +213,42 @@ contests.post("/contests/:cid/register", (req, res) => {
 			team,
 			name,
 		).lastInsertRowid;
+		if (e.moderated) run("INSERT INTO registration_status VALUES(?,'pending')", entry);
 		for (const member of members) run("INSERT INTO contest_roster VALUES(?,?,?)", e.id, entry, member);
 	});
 	res.redirect(303, "/contests/" + req.params.cid);
+});
+contests.get("/contests/:cid/registrations", (req, res) => {
+	if (!res.locals.g.user?.admin) reject("仅管理员可管理报名", 403);
+	const e = event(Number(req.params.cid));
+	const entries = all(
+		`SELECT e.id,e.name,s.status,(SELECT group_concat(u.name, '、') FROM contest_roster r JOIN users u ON u.id=r.user WHERE r.entry=e.id) AS roster
+		FROM contest_entries e LEFT JOIN registration_status s ON s.entry=e.id WHERE e.contest=? ORDER BY e.id`,
+		e.id,
+	);
+	page(res, "registrations", { event: e, entries, closed: Date.now() / 1000 >= e.end });
+});
+contests.post("/contests/:cid/registrations/:entry", (req, res) => {
+	if (!res.locals.g.user?.admin) reject("仅管理员可管理报名", 403);
+	tx(() => {
+		const e = event(Number(req.params.cid));
+		if (Date.now() / 1000 >= e.end) reject("比赛已结束", 409);
+		const entry =
+			one(
+				"SELECT e.id,s.status FROM contest_entries e LEFT JOIN registration_status s ON s.entry=e.id WHERE e.id=? AND e.contest=?",
+				Number(req.params.entry),
+				e.id,
+			) ?? reject("没有这份报名", 404);
+		if (req.body.action === "approve" && entry.status === "pending")
+			run("DELETE FROM registration_status WHERE entry=?", entry.id);
+		else if (req.body.action === "cancel" && entry.status !== "cancelled")
+			run(
+				"INSERT INTO registration_status VALUES(?,'cancelled') ON CONFLICT(entry) DO UPDATE SET status='cancelled'",
+				entry.id,
+			);
+		else reject("报名状态已变更，请刷新", 409);
+	});
+	res.redirect(303, "/contests/" + req.params.cid + "/registrations");
 });
 contests.get("/contests/:cid", (req, res) => {
 	const e = visibleEvent(Number(req.params.cid), res),
@@ -220,7 +256,8 @@ contests.get("/contests/:cid", (req, res) => {
 	const mine = entryFor(e.id, uid);
 	const now = Math.floor(Date.now() / 1000);
 	const phase = now < e.start ? "before" : now >= e.end ? "after" : "live";
-	const visible = phase === "after" || res.locals.g.user?.admin || (mine && phase === "live");
+	const visible =
+		phase === "after" || res.locals.g.user?.admin || (mine && !mine.status && phase === "live");
 	const frozen = phase === "live" && e.freeze > 0 && now >= e.end - e.freeze * 60;
 	const scores = e.rated
 		? all(
@@ -240,6 +277,7 @@ contests.get("/contests/:cid", (req, res) => {
 	}
 	page(res, "contest", {
 		event: e,
+		admin: !!res.locals.g.user?.admin,
 		phase,
 		frozen,
 		awaitingResults: phase === "after" && awaitingResults(e.id),

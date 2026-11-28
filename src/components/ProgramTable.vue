@@ -1,16 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { strToU8, zipSync } from "fflate";
-import { sourceExtensions, type Draft, type Role } from "../../shared/problem.ts";
+import { type Draft, type Role } from "../../shared/problem.ts";
 import Form from "./ActionForm.vue";
 
 const props = defineProps<{ programs: Draft["programs"]; roles: Record<Role, string>; revision: number }>();
 const openKey = ref<string>();
 const rows = computed(() =>
 	Object.entries(props.programs).map(([key, program]) => {
-		const language = program.language ?? "cpp";
-		const extension = Object.entries(sourceExtensions).find(([, id]) => id === language)?.[0] ?? "";
-		const name = program.filename ?? program.uploadName ?? key + extension;
+		const name = program.filename;
 		const files = [{ name, source: program.code }, ...(program.extraFiles ?? [])];
 		return {
 			key,

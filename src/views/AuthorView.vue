@@ -33,11 +33,9 @@ const dateFormat = new Intl.DateTimeFormat("zh-CN", {
 					<td>P{{ p.id }}</td>
 					<td><a :href="'/studio/' + p.id">{{ p.title }}</a></td>
 					<td class="modified">
-						<time
-							v-if="p.modifiedAt != null"
-							:datetime="new Date(p.modifiedAt * 1000).toISOString()"
-							>{{ dateFormat.format(p.modifiedAt * 1000) }}</time
-						><span v-else title="旧题目尚无修改时间记录">—</span>
+						<time :datetime="new Date(p.modifiedAt * 1000).toISOString()">{{
+							dateFormat.format(p.modifiedAt * 1000)
+						}}</time>
 					</td>
 					<td>
 						<a class="edit-link" :href="'/studio/' + p.id" :aria-label="'编辑 ' + p.title"

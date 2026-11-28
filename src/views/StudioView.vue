@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useStudioSession } from "../studio-session.ts";
 import { verdictClass, verdictLabel } from "../verdict.ts";
 import { computed, onMounted, onUnmounted, ref, watch, watchEffect } from "vue";
 import type { Pages } from "../types/page.ts";
@@ -19,9 +20,41 @@ import oi from "../../judge/presets/oi.yaml?raw";
 import ioi from "../../judge/presets/ioi.yaml?raw";
 import Form from "../components/ActionForm.vue";
 import SampleEditor from "../components/SampleEditor.vue";
-import { publicSamples } from "../../shared/sample.ts";
 const props = defineProps<Pages["studio"]>();
-const answerDraft = computed(() => props.d.submissionType === "answers" || !!props.d.answerProgram);
+const sampleEditor = ref<InstanceType<typeof SampleEditor>>();
+const formKeys = ref<Record<string, number>>({});
+const { root, d, stage, trialReport, busy, error, dirty, submit, refreshAfterRender, editInput } =
+	useStudioSession(
+		props,
+		() => sampleEditor.value?.changes() ?? [],
+		(kind) => {
+			formKeys.value[kind] = (formKeys.value[kind] ?? 0) + 1;
+			if (kind === "program") {
+				programRole.value = "main";
+				bundle.value = false;
+				sourceFile.value = undefined;
+				pastedFilename.value = "main.cpp";
+			}
+		},
+	);
+const settings = ref({
+	default: props.d.default,
+	tags: props.d.tags,
+	difficulty: props.d.difficulty ?? "",
+	time: props.d.time,
+	memory: props.d.memory,
+	roles: props.d.roles ?? 1,
+	passes: props.d.passes ?? 1,
+	checker: props.d.checker?.kind ?? "lcmp",
+	code: props.d.checker?.kind === "custom" ? props.d.checker.code : "",
+	languages: Object.fromEntries(
+		Object.keys(problemLanguages).map((k) => [
+			k,
+			!props.d.languages || props.d.languages.some((l) => l === k),
+		]),
+	),
+});
+const answerDraft = computed(() => props.d.submissionType === "answers");
 const answerOnly = ref(answerDraft.value);
 const presets = { icpc, oi, ioi };
 const policy = ref("");
@@ -37,7 +70,7 @@ watchEffect(() => {
 	policyInput.value?.setCustomValidity(policy.value.trim() ? "" : "请填写评测与评分 YAML，或载入一个模板");
 });
 const editLanguage = ref(props.d.default);
-const samples = computed(() => publicSamples(props.d));
+const samples = computed(() => props.d.samples);
 const statements = ref({ zh: { ...props.d.zh }, en: { ...props.d.en } });
 const bundle = ref(false);
 const programRole = ref("main");
@@ -53,7 +86,7 @@ function checkSourceFile(event: Event) {
 	input.setCustomValidity(valid ? "" : "请选择以下后缀的源文件：" + acceptedSourceExtensions);
 	if (!valid) input.reportValidity();
 }
-const dataModes = { point: "上传单点", zip: "导入 ZIP", generate: "生成测试点" };
+const dataModes = { point: "上传单点", zip: "导入 ZIP", generate: "生成测试点", script: "批量生成" };
 const dataMode = ref<keyof typeof dataModes>("point");
 const languages = { zh: "中文", en: "English" };
 const fields = {
@@ -77,7 +110,7 @@ const roles = {
 	POINTS: "预期部分分解",
 };
 const generators = computed(() =>
-	Object.keys(props.d.programs).filter((k) => props.d.programs[k].role === "generator"),
+	Object.keys(d.value.programs).filter((k) => d.value.programs[k].role === "generator"),
 );
 const sections = {
 	overview: "概览",
@@ -99,12 +132,6 @@ function syncSection() {
 }
 onMounted(() => window.addEventListener("hashchange", syncSection));
 onUnmounted(() => window.removeEventListener("hashchange", syncSection));
-function returnToSection(event: SubmitEvent) {
-	const form = event.target;
-	if (form instanceof HTMLFormElement && form.getAttribute("action") === "/api" + location.pathname) {
-		form.setAttribute("action", "/api" + location.pathname + "?section=" + active.value);
-	}
-}
 const currentReport = computed(() => props.reports.find((report) => report.rev === props.p.rev));
 function reportStatus(report?: Pages["studio"]["reports"][number]) {
 	if (!report) return "尚未验题";
@@ -117,12 +144,15 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 	<div class="page-title section-bar">
 		<div>
 			<span class="meta">P{{ p.id }} · 草稿 r{{ p.rev }}</span>
-			<h1>{{ d[d.default].title || "未命名题目" }}</h1>
+			<h1>{{ statements[settings.default].title || "未命名题目" }}</h1>
 		</div>
+		<a class="button" href="/studio">退出工作台</a>
 		<a class="button studio-preview" :href="'/studio/' + p.id + '/preview?lang=' + editLanguage">
 			预览
 		</a>
 	</div>
+	<p v-if="error" role="alert">{{ error }}</p>
+	<p v-if="busy" role="status">正在处理…</p>
 	<div class="studio-layout">
 		<nav class="chapter-nav" aria-label="工作台章节">
 			<a
@@ -135,7 +165,15 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 				>{{ label }}</a
 			>
 		</nav>
-		<div class="studio-body" @submit.capture="returnToSection">
+		<div
+			class="studio-body"
+			ref="root"
+			:inert="busy"
+			@submit.capture="submit"
+			@click="refreshAfterRender"
+			@change="editInput"
+			@input="editInput"
+		>
 			<section v-show="active === 'overview'" class="sheet">
 				<div class="work-split">
 					<div>
@@ -143,19 +181,19 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 						<dl class="overview-facts">
 							<div>
 								<dt><a href="#statement" @click="editLanguage = 'zh'">中文题面</a></dt>
-								<dd>{{ d.zh.title || "待填写" }}</dd>
+								<dd>{{ statements.zh.title || "待填写" }}</dd>
 							</div>
 							<div>
 								<dt><a href="#statement" @click="editLanguage = 'en'">英文题面</a></dt>
-								<dd>{{ d.en.title || "待填写" }}</dd>
+								<dd>{{ statements.en.title || "待填写" }}</dd>
 							</div>
 							<div>
 								<dt><a href="#statement">资源限制</a></dt>
-								<dd>{{ d.time }} 秒 / {{ d.memory }} MiB</dd>
+								<dd>{{ settings.time }} 秒 / {{ settings.memory }} MiB</dd>
 							</div>
 							<div>
 								<dt><a href="#evaluation">提交内容</a></dt>
-								<dd>{{ answerDraft ? "答案文件" : "1–10 个源文件" }}</dd>
+								<dd>{{ answerOnly ? "答案文件" : "1–10 个源文件" }}</dd>
 							</div>
 							<div>
 								<dt><a href="#programs">出题程序</a></dt>
@@ -167,7 +205,7 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 							</div>
 							<div>
 								<dt><a href="#checker">答案检查器</a></dt>
-								<dd>{{ d.checker?.kind ?? "lcmp" }}</dd>
+								<dd>{{ settings.checker }}</dd>
 							</div>
 						</dl>
 					</div>
@@ -222,19 +260,19 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 					<aside class="work-side">
 						<h2>题面配置</h2>
 						<label
-							>默认语言<select name="default" :value="d.default">
+							>默认语言<select name="default" v-model="settings.default">
 								<option v-for="(label, lang) in languages" :key="lang" :value="lang">
 									{{ label }}
 								</option>
 							</select></label
 						>
 						<label
-							>难度<select name="difficulty" :value="d.difficulty ?? ''">
+							>难度<select name="difficulty" v-model="settings.difficulty">
 								<option value="">未分级</option>
 								<option v-for="level in difficulties" :key="level">{{ level }}</option>
 							</select></label
 						>
-						<label>标签<input name="tags" :value="d.tags" /></label>
+						<label>标签<input name="tags" v-model="settings.tags" /></label>
 						<div class="grid">
 							<label
 								>时限（秒）<input
@@ -242,18 +280,38 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 									type="number"
 									min="1"
 									max="10"
-									:value="d.time" /></label
+									v-model="settings.time" /></label
 							><label
 								>内存（MiB）<input
 									name="memory"
 									type="number"
 									min="32"
 									max="512"
-									:value="d.memory"
+									v-model="settings.memory"
 							/></label>
 						</div>
-						<button>保存题面与配置</button>
 					</aside>
+				</Form>
+			</section>
+			<section v-show="active === 'statement'" class="sheet">
+				<h2>公开附件</h2>
+				<Form
+					v-for="file in d.publicFiles"
+					:key="file.name"
+					action-name="delete_attachment"
+					:revision="p.rev"
+				>
+					<input type="hidden" name="name" :value="file.name" />{{ file.name }}
+					<button>移除</button>
+				</Form>
+				<Form
+					:key="formKeys.attachment"
+					action-name="attachment"
+					:revision="p.rev"
+					enctype="multipart/form-data"
+				>
+					<label>附件（每份最多 4 MiB）<input type="file" name="attachment" required /></label>
+					<button>加入附件</button>
 				</Form>
 			</section>
 			<section v-show="active === 'evaluation'" class="sheet">
@@ -266,7 +324,7 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 								<input
 									type="checkbox"
 									:name="'allow_' + id"
-									:checked="!d.languages || d.languages.includes(id)"
+									v-model="settings.languages[id]"
 									:disabled="answerOnly"
 								/>{{ label }}
 							</label>
@@ -310,19 +368,23 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 							name="passes"
 							min="1"
 							max="64"
-							:value="d.passes ?? 1"
+							v-model="settings.passes"
 					/></label>
 					<label v-if="!answerOnly"
-						>通信角色数<input type="number" name="roles" min="1" max="16" :value="d.roles ?? 1"
+						>通信角色数<input
+							type="number"
+							name="roles"
+							min="1"
+							max="16"
+							v-model="settings.roles"
 					/></label>
-					<button>保存评测配置</button>
 				</Form>
 			</section>
 			<section v-show="active === 'checker'" class="sheet">
 				<h2>答案检查与工具测试</h2>
 				<Form action-name="checker" :revision="p.rev" enctype="multipart/form-data">
 					<label
-						>答案检查方式<select name="checker" :value="d.checker?.kind ?? 'lcmp'">
+						>答案检查方式<select name="checker" v-model="settings.checker">
 							<option value="lcmp">逐行比较（行内按词）</option>
 							<option value="yesno">YES / NO（忽略大小写）</option>
 							<option v-for="name in builtinCheckers.slice(2)" :key="name" :value="name">
@@ -333,17 +395,16 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 					>
 					<label>自定义 checker 源文件<input type="file" name="cpp" /></label>
 					<label
-						>或粘贴 checker 源码<textarea
-							name="code"
-							rows="4"
-							:value="d.checker?.kind === 'custom' ? d.checker.code : ''"
-						></textarea>
+						>或粘贴 checker 源码<textarea name="code" rows="4" v-model="settings.code"></textarea>
 					</label>
-					<button>保存答案检查方式</button>
 				</Form>
 				<details>
 					<summary>校验器与 checker 的独立测试</summary>
-					<Form action-name="tool_test" :revision="p.rev">
+					<Form
+						:key="'tool_test-' + (formKeys.tool_test ?? 0)"
+						action-name="tool_test"
+						:revision="p.rev"
+					>
 						<label>测试编号<input required name="key" /></label>
 						<label
 							>程序<select name="tool">
@@ -365,7 +426,7 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 							</select></label
 						>
 						<label>预期原始分<input type="number" step="any" name="points" /></label>
-						<button>保存程序测试</button>
+						<button>加入工具测试</button>
 					</Form>
 					<Form
 						v-for="(test, id) in d.toolTests"
@@ -387,6 +448,7 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 					<div class="work-side">
 						<h2>添加或更新程序</h2>
 						<Form
+							:key="'program-' + (formKeys.program ?? 0)"
 							action-name="program"
 							:target="'/studio/' + p.id + '/program?section=programs'"
 							:revision="p.rev"
@@ -404,9 +466,17 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 								><input type="checkbox" v-model="bundle" /> 按文件名上传参考解（最多 10
 								个）</label
 							>
-							<SourceFiles v-if="bundle && referenceSolution" />
-							<template v-else
-								><label
+							<fieldset
+								v-show="bundle && referenceSolution"
+								:disabled="!bundle || !referenceSolution"
+							>
+								<SourceFiles />
+							</fieldset>
+							<fieldset
+								v-show="!bundle || !referenceSolution"
+								:disabled="bundle && referenceSolution"
+							>
+								<label
 									>源文件（{{ acceptedSourceExtensions }}）<input
 										type="file"
 										name="cpp"
@@ -422,8 +492,8 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 									/></label>
 									<label>或粘贴源码<textarea name="code" rows="5"></textarea></label>
 								</div>
-							</template>
-							<button>保存或更新程序</button>
+							</fieldset>
+							<button>加入程序列表</button>
 						</Form>
 					</div>
 				</div>
@@ -433,14 +503,23 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 					<a href="#samples" :aria-current="active === 'samples' ? 'page' : undefined">公共样例</a>
 					<a href="#cases" :aria-current="active === 'cases' ? 'page' : undefined">评测测试点</a>
 				</nav>
-				<SampleEditor v-show="active === 'samples'" :samples="samples" :revision="p.rev" />
+				<SampleEditor ref="sampleEditor" v-show="active === 'samples'" :samples="samples" />
 				<div v-show="active === 'cases'" class="work-split">
 					<div>
 						<h2>
 							{{ answerDraft ? "公开输入与标准答案" : "隐藏测试数据" }}
 							<small>{{ Object.keys(d.cases).length }} 个测试点</small>
 						</h2>
-						<CaseTable :cases="d.cases" :problem="p.id" :revision="p.rev" />
+						<p v-if="trialReport" role="status">
+							<a :href="trialReport" target="_blank" rel="noopener">查看本次单点试跑报告</a>
+						</p>
+						<CaseTable
+							:programs="d.programs"
+							:stage="stage"
+							:cases="d.cases"
+							:problem="p.id"
+							:revision="p.rev"
+						/>
 					</div>
 					<div class="work-side">
 						<h2>添加测试点</h2>
@@ -455,10 +534,32 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 								{{ label }}
 							</button>
 						</div>
-						<PointUpload v-show="dataMode === 'point'" :problem="p.id" :revision="p.rev" />
+						<Form
+							v-show="dataMode === 'script'"
+							:key="formKeys.generate_script"
+							action-name="generate_script"
+							:revision="p.rev"
+						>
+							<label
+								>每行填写生成器、参数、整数种子和目标编号。$ 取最小空号。
+								<textarea
+									name="script"
+									required
+									rows="6"
+									placeholder="gen 100 42 > $&#10;gen 200 43 > 7"
+								></textarea></label
+							><button>加入批量计划</button>
+						</Form>
+						<PointUpload
+							:key="'point-' + (formKeys.point ?? 0)"
+							v-show="dataMode === 'point'"
+							:problem="p.id"
+							:revision="p.rev"
+						/>
 
 						<Form
 							v-show="dataMode === 'zip'"
+							:key="'zip-' + (formKeys.zip ?? 0)"
 							action-name="zip"
 							:revision="p.rev"
 							enctype="multipart/form-data"
@@ -470,7 +571,12 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 							><button>导入 ZIP</button></Form
 						>
 
-						<Form v-show="dataMode === 'generate'" action-name="generate" :revision="p.rev">
+						<Form
+							v-show="dataMode === 'generate'"
+							:key="'generate-' + (formKeys.generate ?? 0)"
+							action-name="generate"
+							:revision="p.rev"
+						>
 							<label
 								>测试点编号<input
 									required
@@ -499,7 +605,7 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 					校验器逐点验证公开输入，checker
 					检查标准答案。每个点须提供标准答案或由主标程生成。可在检查器页添加预期错答测试。
 				</p>
-				<Form action-name="verify" :revision="p.rev"><button>验证 r{{ p.rev }}</button></Form>
+				<Form action-name="verify" :revision="p.rev"><button>验题</button></Form>
 				<template v-for="j in reports" :key="j.id"
 					><p>
 						<a :href="'/jobs/' + j.id">报告 #{{ j.id }} · r{{ j.rev }}</a> <span
@@ -507,7 +613,10 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 							>{{ reportStatus(j) }}</span
 						>
 					</p>
-					<Form v-if="j.passed && j.rev === p.rev" action-name="publish" :revision="p.rev"
+					<Form
+						v-if="!dirty && j.id === currentReport?.id && j.passed && j.state === 'done'"
+						action-name="publish"
+						:revision="p.rev"
 						><input type="hidden" name="report" :value="j.id" /><button>
 							发布 r{{ p.rev }}
 						</button></Form

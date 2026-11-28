@@ -1,10 +1,7 @@
 <script setup lang="ts">
-import { ref } from "vue";
-import type { SampleGrouping } from "../../shared/sample.ts";
-const props = defineProps<{ grouping?: SampleGrouping }>();
-const sampleMode = ref(props.grouping ? "groups" : "lines");
-const countHeader = ref(props.grouping?.countHeader ?? true);
-const groupRows = ref(props.grouping?.groups.map((g) => g.input + " " + g.output).join("\n") ?? "");
+const sampleMode = defineModel<string>("mode", { required: true });
+const countHeader = defineModel<boolean>("header", { required: true });
+const groupRows = defineModel<string>("groups", { required: true });
 </script>
 <template>
 	<label

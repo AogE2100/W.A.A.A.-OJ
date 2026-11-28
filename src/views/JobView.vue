@@ -6,16 +6,29 @@ defineProps<Pages["job"]>();
 </script>
 <template>
 	<p class="meta">P{{ j.problem }}</p>
-	<h1 class="section-bar">{{ j.kind === "verify" ? "验题报告" : "提交结果" }} #{{ j.id }}</h1>
+	<h1 class="section-bar">
+		{{ j.kind === "trial" ? "单点试跑报告" : j.kind === "verify" ? "验题报告" : "提交结果" }} #{{ j.id }}
+	</h1>
 	<p v-if="j.state !== 'done'" role="status">
 		{{ j.state === "queued" ? "排队中，等待 worker" : "评测中" }}
 	</p>
-	<template v-else-if="j.kind === 'verify'"
+	<template v-else-if="j.kind === 'verify' || j.kind === 'trial'"
 		><h2 class="result" :class="r.verdict ? verdictClass(r.verdict) : r.passed ? 'good' : 'bad'">
-			{{ r.verdict || (r.passed ? "验题通过" : "验题未通过") }}
+			{{
+				r.verdict ||
+				(j.kind === "trial"
+					? r.passed
+						? "试跑完成"
+						: "试跑异常"
+					: r.passed
+						? "验题通过"
+						: "验题未通过")
+			}}
 		</h2>
 		<p>{{ r.detail }}</p>
-		<p v-if="r.passed"><a :href="'/api/jobs/' + j.id + '/data'">查看验过的输入与标准输出</a></p>
+		<p v-if="r.passed && j.kind === 'verify'">
+			<a :href="'/api/jobs/' + j.id + '/data'">查看验过的输入与标准输出</a>
+		</p>
 		<div class="sheet table-scroll">
 			<table>
 				<thead>
@@ -50,17 +63,19 @@ defineProps<Pages["job"]>();
 			<p v-if="r.truncated">
 				输出预览已截断 · <a :href="'/api/jobs/' + j.id + '/output'">下载完整输出</a>
 			</p>
-			<p v-if="r.run">{{ r.run.cpuSeconds }} 秒 · {{ r.run.memoryKiB }} KiB</p>
 		</template>
+		<p v-if="r.run">CPU {{ Math.round(r.run.cpuSeconds * 1000) }} ms · 内存 {{ r.run.memoryKiB }} KiB</p>
 		<pre v-if="r.detail">{{ r.detail }}</pre>
 	</template>
 	<Form v-if="j.canRejudge" :target="'/jobs/' + j.id + '/rejudge'"><button>重新评测</button></Form>
 	<a
 		:href="
-			j.kind === 'verify'
-				? '/studio/' + j.problem + '#verify'
-				: '/p/' + j.problem + (j.contest ? '?contest=' + j.contest : '')
+			j.kind === 'trial'
+				? '/studio/' + j.problem + '#cases'
+				: j.kind === 'verify'
+					? '/studio/' + j.problem + '#verify'
+					: '/p/' + j.problem + (j.contest ? '?contest=' + j.contest : '')
 		"
-		>{{ j.kind === "verify" ? "返回工作台" : "查看题目" }}</a
+		>{{ ["verify", "trial"].includes(j.kind) ? "返回工作台" : "查看题目" }}</a
 	>
 </template>

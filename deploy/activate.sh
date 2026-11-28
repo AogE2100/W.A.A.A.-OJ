@@ -18,10 +18,10 @@ switch_to() {
 	mv -Tf "$release/next" "$base/current"
 }
 restart() {
-	sudo -n systemctl restart waaa-web.service waaa-judge.service
+	sudo -n systemctl restart waaa-web.service catsilicide.service
 }
 switch_to "$release"
-if restart && curl -fsS --retry 12 --retry-connrefused --retry-delay 1 http://127.0.0.1:18080/api/home >/dev/null && systemctl is-active --quiet waaa-judge.service; then
+if restart && curl -fsS --retry 12 --retry-connrefused --retry-delay 1 http://127.0.0.1:18080/api/ >/dev/null && systemctl is-active --quiet catsilicide.service; then
 	exit 0
 fi
 if [[ -n "$old" && -d "$old/oj" ]]; then

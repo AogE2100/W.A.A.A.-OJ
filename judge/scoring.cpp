@@ -39,7 +39,8 @@ Policy Policy::load(const std::filesystem::path& file, const Json& cases) {
 	Policy policy;
 	policy.stop_on_failure = stop == "first-failure";
 	if (auto feedback = root["feedback"]) {
-		keys(feedback, {"showFailedCase"});
+		keys(feedback, {"showFailedCase", "showPerformance"});
+		if (auto show = feedback["showPerformance"]) policy.show_performance = show.as<bool>();
 		if (auto show = feedback["showFailedCase"])
 			policy.show_failed_case = show.as<bool>();
 	}

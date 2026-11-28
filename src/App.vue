@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, provide, ref, shallowRef, watch } from "vue";
+import loneTrailAvatar from "./assets/lone-trail-avatar.png";
+import HomeView from "./views/HomeView.vue";
 import ProblemListView from "./views/ProblemListView.vue";
 import TeamView from "./views/TeamView.vue";
 import TeamsView from "./views/TeamsView.vue";
 import ListsView from "./views/ListsView.vue";
+import RegistrationsView from "./views/RegistrationsView.vue";
 import ContestsView from "./views/ContestsView.vue";
 import ProfileView from "./views/ProfileView.vue";
 import AccountView from "./views/AccountView.vue";
@@ -27,7 +30,7 @@ const contestActive = computed(() => {
 	if (!v) return false;
 	if (v.page === "problem" || v.page === "submit") return !!v.data.p.contest;
 	if (v.page === "job") return !!v.data.j.contest;
-	return v.page === "contest" || v.page === "contests";
+	return v.page === "registrations" || v.page === "contest" || v.page === "contests";
 });
 const authorActive = computed(() => {
 	const page = view.value;
@@ -35,7 +38,7 @@ const authorActive = computed(() => {
 		page?.page === "author" ||
 		page?.page === "studio" ||
 		(page?.page === "problem" && page.data.preview) ||
-		(page?.page === "job" && page.data.j.kind === "verify")
+		(page?.page === "job" && ["verify", "trial"].includes(page.data.j.kind))
 	);
 });
 const error = ref("");
@@ -88,9 +91,10 @@ async function load() {
 			(next.data.phase !== "after" || next.data.awaitingResults || next.data.ratingPending)
 		)
 			timer = setTimeout(load, 15000);
-		if (next.page === "contests") {
+		if (next.page === "contests" || next.page === "home") {
+			const items = next.page === "home" ? next.data.contests : next.data.items;
 			const change = Math.min(
-				...next.data.items.flatMap((c) => [c.start, c.end]).filter((t) => t > next.data.now),
+				...items.flatMap((c) => [c.start, c.end]).filter((t) => t > next.data.now),
 			);
 			if (Number.isFinite(change))
 				timer = setTimeout(load, Math.min(2147483647, (change - next.data.now) * 1000));
@@ -109,13 +113,26 @@ onUnmounted(() => {
 <template>
 	<a class="skip" href="#content">跳到主要内容</a>
 	<nav class="site-rail" aria-label="主导航">
-		<span class="rail-brand" title="W.A.A.A. OJ"
-			><i aria-hidden="true">W</i><span class="sr-only">W.A.A.A. OJ</span></span
-		>
+		<span class="rail-brand" title="W.A.A.A. OJ">
+			<svg aria-hidden="true" viewBox="12 29 127 55" width="46" height="22">
+				<defs>
+					<clipPath id="lone-trail-trace">
+						<path
+							d="M13.5 79.5 Q59 65 137 30.5 L110.2 45.1 L105 57 L106.7 46.9 L40 82 Q31 84 13.5 79.5 Z M107.8 44.1 L111.3 33.6 L112.4 33.3 L111 43 Z"
+						/>
+						<path
+							d="M24.6 64.3 C43 39.8 60 37.8 81.8 54 C99 66 116 59 137.5 42.4 C121 59.3 108.8 70.8 94 67.8 C78.2 67.9 66.9 49.4 51.6 50.6 C41.3 50.4 32.4 57.5 24.6 64.3 Z"
+						/>
+					</clipPath>
+				</defs>
+				<image :href="loneTrailAvatar" width="150" height="150" clip-path="url(#lone-trail-trace)" />
+			</svg>
+			<span class="sr-only">W.A.A.A. OJ</span>
+		</span>
 		<a
 			v-if="fullAccess"
 			class="rail-item"
-			href="/home"
+			href="/"
 			:aria-current="view?.page === 'home' ? 'page' : undefined"
 			><RailIcon name="home" />主页</a
 		>
@@ -124,7 +141,7 @@ onUnmounted(() => {
 		</a>
 		<a
 			class="rail-item"
-			href="/"
+			href="/problems"
 			:aria-current="
 				view &&
 				!authorActive &&
@@ -137,7 +154,6 @@ onUnmounted(() => {
 			><RailIcon name="library" />题库</a
 		>
 		<a
-			v-if="fullAccess"
 			class="rail-item"
 			href="/lists"
 			:aria-current="view?.page === 'lists' || view?.page === 'list' ? 'page' : undefined"
@@ -173,12 +189,7 @@ onUnmounted(() => {
 			>
 				<RailIcon name="teams" />队伍
 			</a>
-			<a
-				v-if="fullAccess"
-				class="rail-item"
-				href="/help"
-				:aria-current="view?.page === 'help' ? 'page' : undefined"
-			>
+			<a class="rail-item" href="/help" :aria-current="view?.page === 'help' ? 'page' : undefined">
 				<RailIcon name="help" />帮助
 			</a>
 			<a
@@ -191,26 +202,27 @@ onUnmounted(() => {
 			<a
 				v-if="view"
 				class="account-avatar"
+				:class="{ 'guest-avatar': !view.user }"
 				:href="view.user ? '/profile' : '/account/login'"
 				:aria-label="view.user ? view.user.name + '的个人资料' : '登录'"
 				:title="view.user ? '个人资料' : '登录'"
 				:aria-current="view.page === 'profile' ? 'page' : undefined"
 			>
-				<span aria-hidden="true">{{ view.user ? avatarInitial : "客" }}</span>
+				<span v-if="view.user" aria-hidden="true">{{ avatarInitial }}</span>
 			</a>
 		</div>
 	</nav>
 	<main id="content" :class="view && 'page-' + view.page">
 		<p v-if="error" role="alert">{{ error }} <button @click="load">重新加载</button></p>
 		<p v-else-if="!view">正在加载…</p>
-		<template v-else-if="view.page === 'home'">
-			<section class="home-cover">
-				<p>校内 ICPC 在线评测系统</p>
-				<h1>W.A.A.A. OJ</h1>
-				<a class="button" href="/">进入题库</a>
-			</section>
-		</template>
+		<HomeView
+			v-else-if="view.page === 'home'"
+			v-bind="view.data"
+			:logged="!!view.user"
+			:admin="!!view.user?.admin"
+		/>
 		<ContestsView v-else-if="view.page === 'contests'" :catalog="view.data" :logged="!!view.user" />
+		<RegistrationsView v-else-if="view.page === 'registrations'" v-bind="view.data" />
 		<ContestsView v-else-if="view.page === 'contest'" :detail="view.data" :logged="!!view.user" />
 		<ListsView v-else-if="view.page === 'lists'" :catalog="view.data" :logged="!!view.user" />
 		<ListsView v-else-if="view.page === 'list'" :detail="view.data" :logged="!!view.user" />

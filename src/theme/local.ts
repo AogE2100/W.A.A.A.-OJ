@@ -1,5 +1,14 @@
 import { computed, onUnmounted, ref, shallowRef, watchEffect, type Ref } from "vue";
-import { colorKeys, iconKeys, maxZipBytes, readPackage, type Skin } from "./package.ts";
+import {
+	colorKeys,
+	fontKeys,
+	fontFile,
+	localFont,
+	iconKeys,
+	maxZipBytes,
+	readPackage,
+	type Skin,
+} from "./package.ts";
 
 const key = "oj.skins.v1";
 type Library = { active: string; skins: Skin[] };
@@ -53,6 +62,47 @@ export function useSkin(mode: Ref<string>) {
 			else document.documentElement.style.removeProperty("--" + slot);
 		}
 	});
+	watchEffect((cleanup) => {
+		const skin = visibleSkin.value;
+		const faces = new Map<string, FontFace>();
+		for (const slot of fontKeys) {
+			const value = skin?.fonts?.[slot];
+			let family = "";
+			if (typeof value === "string" && localFont.test(value)) {
+				family = ["serif", "sans-serif", "monospace", "system-ui"].includes(value)
+					? value
+					: JSON.stringify(value);
+			} else if (typeof value === "string" && fontFile.test(value)) {
+				const data = skin?.fontFiles?.[value];
+				if (
+					typeof data === "string" &&
+					data.length <= 4 * Math.ceil(maxZipBytes / 3) &&
+					data.length % 4 === 0 &&
+					/^[A-Za-z0-9+/]+={0,2}$/.test(data)
+				) {
+					let face = faces.get(value);
+					if (!face) {
+						face = new FontFace(
+							"WAAA-Theme-" + faces.size,
+							Uint8Array.from(atob(data), (char) => char.charCodeAt(0)).buffer,
+						);
+						document.fonts.add(face);
+						faces.set(value, face);
+					}
+					family = face.family;
+				}
+			}
+			if (family)
+				document.documentElement.style.setProperty(
+					"--font-" + slot,
+					family + ", var(--default-font-" + slot + ")",
+				);
+		}
+		cleanup(() => {
+			for (const slot of fontKeys) document.documentElement.style.removeProperty("--font-" + slot);
+			for (const face of faces.values()) document.fonts.delete(face);
+		});
+	});
 	onUnmounted(() => {
 		media.removeEventListener("change", update);
 		window.removeEventListener("storage", sync);
@@ -89,6 +139,18 @@ export async function importSkin(file: File) {
 	for (const key of iconKeys) {
 		const bytes = files[`icons/${key}.png`];
 		if (bytes) skin.icons[key] = await iconImage(bytes);
+	}
+	for (const [name, bytes] of Object.entries(files)) {
+		if (!fontFile.test(name)) continue;
+		try {
+			await new FontFace("WAAA-Import", Uint8Array.from(bytes).buffer).load();
+		} catch {
+			throw Error("浏览器无法读取字体：" + name);
+		}
+		let binary = "";
+		for (let i = 0; i < bytes.length; i += 8192)
+			binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+		(skin.fontFiles ??= {})[name] = btoa(binary);
 	}
 	return skin;
 }

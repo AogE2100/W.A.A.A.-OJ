@@ -14,14 +14,14 @@ function link(changes: Record<string, string>) {
 		...changes,
 	}))
 		if (value) params.set(key, value);
-	return params.size ? "/?" + params.toString() : "/";
+	return params.size ? "/problems?" + params.toString() : "/problems";
 }
 </script>
 <template>
 	<header class="page-heading">
 		<h1>题库</h1>
 	</header>
-	<form class="finder sheet" action="/">
+	<form class="finder sheet" action="/problems">
 		<input v-if="lang" type="hidden" name="lang" :value="lang" />
 		<div class="finder-fields">
 			<label>关键词<input type="search" name="q" :value="q" placeholder="题号、标题或标签" /></label>

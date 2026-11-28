@@ -1,4 +1,4 @@
-import type { PublicSample, SampleGrouping } from "./sample.ts";
+import type { PublicSample } from "./sample.ts";
 
 export const problemLanguages = {
 	cpp: "C++",
@@ -18,11 +18,7 @@ export const submissionLanguages = {
 	"cpp17@waaa-author-1": { family: "cpp", label: "GNU C++17 · G++ 13.2.0", tier: "extra" },
 	"cpp14@waaa-author-1": { family: "cpp", label: "GNU C++14 · G++ 13.2.0", tier: "extra" },
 	"java17@waaa-author-1": { family: "java", label: "Java 17 · OpenJDK 17.0.17", tier: "extra" },
-	cpp: { family: "cpp", label: "C++17", tier: "legacy" },
-} as const satisfies Record<
-	string,
-	{ family: ProblemLanguage; label: string; tier: "primary" | "extra" | "legacy" }
->;
+} as const satisfies Record<string, { family: ProblemLanguage; label: string; tier: "primary" | "extra" }>;
 export type SubmissionLanguage = keyof typeof submissionLanguages;
 export const sourceExtensions = {
 	".cpp": "cpp",
@@ -89,10 +85,8 @@ export interface Draft {
 	zh: Record<string, string>;
 	en: Record<string, string>;
 	tags: string;
-	samples?: PublicSample[];
-	sample_in?: string;
-	sample_out?: string;
-	sampleGrouping?: SampleGrouping;
+	publicFiles?: { name: string; digest: string }[];
+	samples: PublicSample[];
 	time: number;
 	memory: number;
 	programs: Record<
@@ -100,10 +94,9 @@ export interface Draft {
 		{
 			role: Role;
 			code: string;
-			filename?: string;
-			uploadName?: string;
+			filename: string;
 			extraFiles?: SourceFile[];
-			language?: ProblemLanguage;
+			language: ProblemLanguage;
 		}
 	>;
 	cases: Record<string, Point>;
@@ -119,13 +112,10 @@ export interface Draft {
 			points?: number;
 		}
 	>;
-	image?: string;
-	engine?: "isolate-v1";
 	authorToolchain?: "waaa-author-1";
 	policy?: string;
 	passes?: number;
 	submissionType?: "source" | "answers";
-	answerProgram?: boolean;
 	roles?: number;
 	languages?: ProblemLanguage[];
 }
@@ -133,8 +123,6 @@ export interface Draft {
 export function allowedSubmissionLanguages(draft: Draft): SubmissionLanguage[] {
 	const runtimes = Object.keys(submissionLanguages) as SubmissionLanguage[];
 	return runtimes.filter(
-		(id) =>
-			(draft.engine ? submissionLanguages[id].tier !== "legacy" : id === "cpp") &&
-			(!draft.languages || draft.languages.includes(submissionLanguages[id].family)),
+		(id) => !draft.languages || draft.languages.includes(submissionLanguages[id].family),
 	);
 }

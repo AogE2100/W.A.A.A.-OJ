@@ -1,7 +1,12 @@
 <script setup lang="ts">
+import { ref } from "vue";
 import Form from "../components/ActionForm.vue";
 import type { Pages } from "../types/page.ts";
-defineProps<{ catalog?: Pages["lists"]; detail?: Pages["list"]; logged: boolean }>();
+const props = defineProps<{ catalog?: Pages["lists"]; detail?: Pages["list"]; logged: boolean }>();
+const team = ref(props.catalog?.canPublic ? "" : (props.catalog?.teams[0]?.id ?? ""));
+function scope(name: string | null, open: number) {
+	return name === null ? "站点公共" : name + (open ? " · 公开" : " · 队内私密");
+}
 </script>
 <template>
 	<header class="page-heading"><h1>{{ detail?.list.title ?? "题单" }}</h1></header>
@@ -18,7 +23,7 @@ defineProps<{ catalog?: Pages["lists"]; detail?: Pages["list"]; logged: boolean 
 				<tbody>
 					<tr v-for="l in catalog.items" :key="l.id">
 						<td><a :href="'/lists/' + l.id">{{ l.title }}</a></td>
-						<td>{{ l.team ?? "公共" }}</td>
+						<td>{{ scope(l.team, l.teamPublic) }}</td>
 						<td><template v-if="logged">{{ l.solved }} / </template>{{ l.total }}</td>
 					</tr>
 				</tbody>
@@ -30,11 +35,17 @@ defineProps<{ catalog?: Pages["lists"]; detail?: Pages["list"]; logged: boolean 
 			<Form inline-feedback>
 				<label>题单名称<input name="title" required maxlength="100" /></label>
 				<label
-					>可见范围<select name="team">
-						<option v-if="catalog.canPublic" value="">公共</option>
+					>题单归属<select name="team" v-model="team">
+						<option v-if="catalog.canPublic" value="">站点公共</option>
 						<option v-for="t in catalog.teams" :key="t.id" :value="t.id">
-							{{ t.name }} · 队内
+							{{ t.name }}
 						</option>
+					</select></label
+				>
+				<label v-if="team"
+					>可见范围<select name="visibility">
+						<option value="private">队内私密</option>
+						<option value="public">对外公开</option>
 					</select></label
 				>
 				<label
@@ -49,7 +60,7 @@ defineProps<{ catalog?: Pages["lists"]; detail?: Pages["list"]; logged: boolean 
 	</template>
 	<template v-if="detail">
 		<p>
-			<a href="/lists">题单</a> / {{ detail.list.teamName ?? "公共" }} ·
+			<a href="/lists">题单</a> / {{ scope(detail.list.teamName, detail.list.team_public) }} ·
 			{{ detail.problems.length }} 题<span v-if="logged">
 				· 已通过 {{ detail.problems.filter((p) => p.solved).length }} 题</span
 			>
@@ -80,12 +91,21 @@ defineProps<{ catalog?: Pages["lists"]; detail?: Pages["list"]; logged: boolean 
 				<label
 					>题单名称<input name="title" :value="detail.list.title" required maxlength="100"
 				/></label>
+				<label v-if="detail.canChangeVisibility"
+					>可见范围<select
+						name="visibility"
+						:value="detail.list.team_public ? 'public' : 'private'"
+					>
+						<option value="private">队内私密</option>
+						<option value="public">对外公开</option>
+					</select></label
+				>
 				<label
 					>题号（按顺序填写，空格分隔）<textarea
 						name="problems"
 						rows="3"
 						:value="detail.problems.map((p) => p.id).join(' ')"
-						required
+						:required="detail.problems.length > 0"
 					></textarea>
 				</label>
 				<button>保存题单</button>

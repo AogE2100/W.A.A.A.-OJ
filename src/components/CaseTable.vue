@@ -1,11 +1,22 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { isPointNumber, pointNumberPattern, type Point } from "../../shared/problem.ts";
+import { type Draft, type Point } from "../../shared/problem.ts";
 import Form from "./ActionForm.vue";
 
-const props = defineProps<{ cases: Record<string, Point>; problem: number; revision: number }>();
+const props = defineProps<{
+	programs: Draft["programs"];
+	stage: string;
+	cases: Record<string, Point>;
+	problem: number;
+	revision: number;
+}>();
 const rows = computed(() =>
 	Object.entries(props.cases).sort(([a], [b]) => a.localeCompare(b, "en", { numeric: true })),
+);
+const solutions = computed(() =>
+	Object.entries(props.programs)
+		.filter(([, program]) => !["generator", "validator", "interactor"].includes(program.role))
+		.map(([name]) => name),
 );
 const sources: Record<string, string> = { upload: "上传", zip: "导入", generated: "生成" };
 type Part = "in" | "out";
@@ -17,7 +28,7 @@ function parts(point: Point): Part[] {
 	return point.out === undefined && !point.outFile ? ["in"] : ["in", "out"];
 }
 function url(id: string, part: Part) {
-	return `/api/studio/${props.problem}/points/${encodeURIComponent(id)}/${part}?rev=${props.revision}`;
+	return `/api/studio/${props.problem}/points/${encodeURIComponent(id)}/${part}?rev=${props.revision}&stage=${encodeURIComponent(props.stage)}`;
 }
 async function toggle(id: string, mode: Panel) {
 	if (panel.value?.id === id && panel.value.mode === mode) {
@@ -54,25 +65,9 @@ async function toggle(id: string, mode: Panel) {
 				<th scope="col">操作</th>
 			</tr>
 		</thead>
-		<tbody v-for="[id, point] in rows" :key="id">
+		<tbody v-for="([id, point], index) in rows" :key="id">
 			<tr>
-				<td v-if="isPointNumber(id)">{{ id }}</td>
-				<td v-else>
-					<Form class="case-number-form" action-name="number_case" :revision="revision">
-						<input type="hidden" name="key" :value="id" />
-						<label
-							>旧点 {{ id
-							}}<input
-								name="number"
-								inputmode="numeric"
-								:pattern="pointNumberPattern"
-								required
-								placeholder="新编号"
-								title="不带前导零的正整数"
-						/></label>
-						<button class="quiet">设置编号</button>
-					</Form>
-				</td>
+				<td>{{ id }}</td>
 				<td>{{ sources[point.source] ?? point.source }}</td>
 				<td>
 					<div class="row-actions">
@@ -100,6 +95,22 @@ async function toggle(id: string, mode: Panel) {
 								下载
 							</button>
 						</template>
+						<Form v-if="rows.length > 1" action-name="move_case" :revision="revision">
+							<input type="hidden" name="key" :value="id" />
+							<button v-if="index" name="target" :value="rows[index - 1][0]">上移</button>
+							<button v-if="index + 1 < rows.length" name="target" :value="rows[index + 1][0]">
+								下移
+							</button>
+						</Form>
+						<Form action-name="trial" :revision="revision">
+							<select name="solution" :aria-label="'测试点 ' + id + ' 的试跑程序'">
+								<option value="">全部参考解</option>
+								<option v-for="key in solutions" :key="key" :value="key">
+									{{ key }}
+								</option>
+							</select>
+							<button name="point" :value="id">单点试跑</button>
+						</Form>
 						<Form action-name="delete_case" :revision="revision"
 							><button name="key" :value="id">删除</button></Form
 						>

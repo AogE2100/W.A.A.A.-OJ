@@ -13,16 +13,11 @@ import {
 	problemAccessLocked,
 	accessValue,
 } from "./contests.ts";
-import { teamsLists } from "./teams-lists.ts";
+import { teamsLists, versionTitle } from "./teams-lists.ts";
 import { dist, logged, page, externalViewer } from "./pages.ts";
 import { linkSync, mkdirSync, mkdtempSync, rmSync, unlinkSync } from "node:fs";
 import path from "node:path";
-import {
-	submissionLanguages,
-	allowedSubmissionLanguages,
-	isPointNumber,
-	type Draft,
-} from "../shared/problem.ts";
+import { submissionLanguages, allowedSubmissionLanguages, type Draft } from "../shared/problem.ts";
 import {
 	all,
 	blank,
@@ -40,19 +35,8 @@ import {
 } from "./store.ts";
 import { archive, bounded, decode, edit, key, namedSources, pointNumber } from "./data.ts";
 
-import { publicSamples } from "../shared/sample.ts";
+import { stagedDraft, stageEdit, commitDraft } from "./studio.ts";
 import { receiveAnswers } from "./answers.ts";
-
-function sampleFields(d: Draft) {
-	const samples = publicSamples(d);
-	const first = samples[0];
-	return {
-		samples,
-		sample_in: first?.input ?? "",
-		sample_out: first?.output ?? "",
-		sampleGrouping: first?.grouping,
-	};
-}
 
 export const app = express();
 app.disable("x-powered-by");
@@ -69,7 +53,7 @@ const multipart = multer({
 	limits: { files: 2, fileSize: 4 * 1024 ** 2, fieldSize: 256 * 1024, parts: 64 },
 });
 const smallMultipart = multipart.fields(
-	["archive", "input_file", "output_file", "cpp"].map((name) => ({ name, maxCount: 1 })),
+	["archive", "attachment", "cpp"].map((name) => ({ name, maxCount: 1 })),
 );
 const codeMultipart = multer({
 	defParamCharset: "utf8",
@@ -90,6 +74,16 @@ app.use((req, res, next) =>
 			: smallMultipart(req, res, next),
 );
 app.use((req, res, next) => {
+	// Each password hash has a fresh random salt. Its salt identifies the login
+	// generation without putting a password verifier in the signed cookie.
+	const user = req.session!.uid
+		? one(
+				"SELECT id,name,admin,author,external FROM users WHERE id=? AND substr(password,1,instr(password,':')-1)=?",
+				req.session!.uid,
+				req.session!.passwordSalt ?? "",
+			)
+		: null;
+	if (req.session!.uid && !user) req.session = {};
 	req.session!.token ??= randomBytes(24).toString("hex");
 	if (
 		req.method === "POST" &&
@@ -97,11 +91,7 @@ app.use((req, res, next) => {
 	)
 		reject("表单令牌无效", 403);
 	res.locals.session = req.session;
-	res.locals.g = {
-		user: req.session!.uid
-			? one("SELECT id,name,admin,author,external FROM users WHERE id=?", req.session!.uid)
-			: null,
-	};
+	res.locals.g = { user: user ?? null };
 	res.set({
 		"Cache-Control": "no-store",
 		"X-Content-Type-Options": "nosniff",
@@ -113,17 +103,21 @@ app.use((req, res, next) => {
 routes.use((req, res, next) => {
 	if (!res.locals.g.user || !externalViewer(res)) return next();
 	const path = req.path.replace(/\/$/, "");
-	if (path === "/home" && (req.method === "GET" || req.method === "HEAD"))
+	if (path === "" && (req.method === "GET" || req.method === "HEAD"))
 		return res.redirect(302, req.baseUrl + "/contests");
 	if (
+		(path === "/problems" && (req.method === "GET" || req.method === "HEAD")) ||
 		/^\/contests(?:\/|$)/.test(path) ||
-		/^\/teams(?:\/\d+)?$/.test(path) ||
-		["", "/profile", "/options", "/options/username"].includes(path) ||
+		/^\/(?:teams|lists)(?:\/\d+)?$/.test(path) ||
+		["/help", "/profile", "/options", "/options/username", "/options/password"].includes(path) ||
 		/^\/account\/(login|register|logout)$/.test(path)
 	)
 		return next();
 	// Problem handlers validate the contest, its snapshot, the roster and the submission window.
-	if (/^\/p\/\d+(?:\/submit|\/inputs\/\d+\/[^/]+|\/answers\/\d+)?$/.test(path)) return next();
+	if (
+		/^\/p\/\d+(?:\/submit|\/attachments\/\d+\/[a-f0-9]+|\/inputs\/\d+\/[^/]+|\/answers\/\d+)?$/.test(path)
+	)
+		return next();
 	const job = /^\/jobs\/(\d+)(?:\/output)?$/.exec(path);
 	if (
 		job &&
@@ -186,15 +180,7 @@ routes.get("/profile", (_req, res) => {
 			uid,
 			Number(externalViewer(res)),
 		),
-		contests: all(
-			`SELECT c.id,c.name,c.starts_at AS started,c.starts_at AS ratedAt,r.place,r.rating_after AS rating,
-				r.rating_after - lag(r.rating_after) OVER (PARTITION BY (r.rating_after IS NULL) ORDER BY c.starts_at,c.id) AS delta
-			FROM contest_results r JOIN contests c ON c.id=r.contest WHERE r.user=? AND NOT EXISTS(SELECT 1 FROM contest_settings s WHERE s.contest=c.id)
-			ORDER BY c.starts_at DESC,c.id DESC`,
-			uid,
-		)
-			.concat(finishedContests(uid))
-			.sort((a, b) => Number(b.started) - Number(a.started) || Number(b.id) - Number(a.id)),
+		contests: finishedContests(uid),
 	});
 });
 routes.post("/profile", (req, res) => {
@@ -228,11 +214,64 @@ routes.post("/options/username", (req, res) => {
 		reject("用户名已被使用", 409);
 	res.json({ name });
 });
+routes.post("/options/password", (req, res) => {
+	const uid = logged(res);
+	const current = bounded(req.body.currentPassword);
+	const next = bounded(req.body.newPassword);
+	if (next.length < 8 || next.length > 256) reject("新密码须为 8 至 256 个字符");
+	if (next !== req.body.confirmPassword) reject("两次输入的新密码不一致");
+	const user = one("SELECT password FROM users WHERE id=?", uid);
+	if (!user || current.length > 256 || !matches(current, String(user.password)))
+		reject("当前密码不正确", 403);
+	if (
+		!run("UPDATE users SET password=? WHERE id=? AND password=?", passwordHash(next), uid, user.password)
+			.changes
+	)
+		reject("密码已更改，请重新登录", 409);
+	req.session = null;
+	res.redirect(303, "/account/login");
+});
+routes.post("/options/invites", (req, res) => {
+	const uid = logged(res);
+	if (!res.locals.g.user.admin) reject("只有管理员可以更改邀请码", 403);
+	const invite = bounded(req.body.invite).trim();
+	const externalInvite = bounded(req.body.externalInvite).trim();
+	if (!invite || !externalInvite || invite.length > 128 || externalInvite.length > 128)
+		reject("邀请码须为 1 至 128 个字符");
+	if (invite === externalInvite) reject("内部和外部邀请码须不同");
+	tx(() => {
+		// Registration looks up both columns, so uniqueness must also hold across them.
+		if (
+			one(
+				`SELECT 1 FROM admin_invites WHERE external_code=? OR code=?
+			OR (owner<>? AND (code=? OR external_code=?))`,
+				invite,
+				externalInvite,
+				uid,
+				invite,
+				externalInvite,
+			)
+		)
+			reject("邀请码已被使用", 409);
+		if (
+			!run(
+				"UPDATE admin_invites SET code=?,external_code=? WHERE owner=? AND code=? AND external_code=?",
+				invite,
+				externalInvite,
+				uid,
+				bounded(req.body.previousInvite),
+				bounded(req.body.previousExternalInvite),
+			).changes
+		)
+			reject("邀请码已更新，请刷新后再修改", 409);
+	});
+	res.redirect(303, "/options");
+});
 routes.get("/options", (_req, res) => {
 	const user = res.locals.g.user;
 	const codes = user?.admin
 		? one(
-				"SELECT i.code AS invite,e.code AS externalInvite FROM admin_invites i JOIN admin_external_invites e USING(owner) WHERE owner=?",
+				"SELECT code AS invite,external_code AS externalInvite FROM admin_invites WHERE owner=?",
 				user.id,
 			)
 		: {};
@@ -240,8 +279,70 @@ routes.get("/options", (_req, res) => {
 });
 routes.get("/help", (_req, res) => page(res, "help", {}));
 routes.use(contests, teamsLists);
-routes.get("/home", (_req, res) => page(res, "home", {}));
+function submissionHistory(uid: number, limit = -1) {
+	return all(
+		`SELECT j.id, j.problem, j.version, j.state, e.contest, strftime('%Y-%m-%dT%H:%M:%SZ', j.created) AS created,
+				json_extract(j.result, '$.verdict') AS verdict, json_extract(j.result, '$.failedCase') AS failedCase, json_extract(j.result, '$.scoring.score') AS score,
+				coalesce(nullif(json_extract(v.data, '$.' || json_extract(v.data, '$.default') || '.title'), ''),
+					nullif(json_extract(v.data, '$.zh.title'), ''), nullif(json_extract(v.data, '$.en.title'), '')) AS title
+			FROM jobs j LEFT JOIN versions v ON v.id=j.version LEFT JOIN contest_jobs cj ON cj.job=j.id LEFT JOIN contest_entries e ON e.id=cj.entry
+			WHERE j.user=? AND j.kind='submit' ORDER BY created DESC, j.id DESC LIMIT ?`,
+		uid,
+		limit,
+	);
+}
+routes.post("/announcements", (req, res) => {
+	if (!res.locals.g.user?.admin) reject("仅管理员可以管理公告", 403);
+	const { action, id } = req.body;
+	if (action === "delete") {
+		if (!run("DELETE FROM announcements WHERE id=?", Number(id)).changes)
+			reject("公告不存在或已删除", 404);
+	} else if (action === "publish") {
+		const title = bounded(req.body.title).trim();
+		const body = bounded(req.body.body).trim();
+		if (!title || title.length > 100 || !body || body.length > 10000)
+			reject("请填写公告标题（最多 100 字）和正文（最多 10000 字）");
+		run("INSERT INTO announcements(title,body) VALUES(?,?)", title, body);
+	} else reject("未知公告操作");
+	res.redirect(303, "/");
+});
 routes.get("/", (req, res) => {
+	const uid = res.locals.g.user?.id;
+	const external = Number(externalViewer(res));
+	const now = Math.floor(Date.now() / 1000);
+	const perPage = 5;
+	const pages = Math.max(1, Math.ceil(Number(one("SELECT count(*) AS n FROM announcements")!.n) / perPage));
+	const requested = Number(req.query.announcements);
+	const current = Number.isSafeInteger(requested) ? Math.max(1, Math.min(pages, requested)) : 1;
+	page(res, "home", {
+		announcements: {
+			items: all(
+				"SELECT id,title,body,published FROM announcements ORDER BY published DESC,id DESC LIMIT ? OFFSET ?",
+				perPage,
+				(current - 1) * perPage,
+			),
+			page: current,
+			pages,
+		},
+		now,
+		contests: all(
+			`SELECT c.id,c.name,c.starts_at AS start,s.ends_at AS end
+			FROM contests c JOIN contest_settings s ON s.contest=c.id
+			WHERE s.ends_at>? AND (?=0 OR s.external_open=1)
+			ORDER BY c.starts_at,c.id LIMIT 3`,
+			now,
+			external,
+		),
+		problems: all(
+			`SELECT p.id,${versionTitle} AS title,json_extract(v.data,'$.difficulty') AS difficulty
+			FROM problems p JOIN versions v ON v.id=p.published
+			WHERE ?=0 OR p.external_open=1 ORDER BY v.id DESC LIMIT 5`,
+			external,
+		),
+		jobs: uid ? submissionHistory(uid, 4) : [],
+	});
+});
+routes.get("/problems", (req, res) => {
 	const value = (name: string) => (typeof req.query[name] === "string" ? req.query[name].trim() : "");
 	const q = value("q"),
 		keyword = q.toLowerCase(),
@@ -341,7 +442,7 @@ routes.all("/account/:mode", (req, res) => {
 			const invite =
 				one(
 					`SELECT 0 AS external FROM admin_invites i JOIN users u ON u.id=i.owner WHERE i.code=? AND u.admin=1
-				UNION ALL SELECT 1 FROM admin_external_invites i JOIN users u ON u.id=i.owner WHERE i.code=? AND u.admin=1`,
+				UNION ALL SELECT 1 FROM admin_invites i JOIN users u ON u.id=i.owner WHERE i.external_code=? AND u.admin=1`,
 					code,
 					code,
 				) ?? reject("邀请码无效");
@@ -355,7 +456,11 @@ routes.all("/account/:mode", (req, res) => {
 		}
 		const u = one("SELECT * FROM users WHERE name=?", name);
 		if (!u || !matches(password, String(u.password))) reject("账号或密码错误", 403);
-		req.session = { uid: u.id, token: randomBytes(24).toString("hex") };
+		req.session = {
+			uid: u.id,
+			passwordSalt: String(u.password).split(":")[0],
+			token: randomBytes(24).toString("hex"),
+		};
 		return u.external && !u.admin ? "/contests" : "/";
 	});
 	res.redirect(303, destination);
@@ -415,11 +520,14 @@ routes.get("/studio/:pid", (req, res) => {
 routes.get("/studio/:pid/points/:id/:part", async (req, res) => {
 	const pid = Number(req.params.pid);
 	const p = problem(pid, res, true);
-	if (String(p.rev) !== req.query.rev) reject("草稿已更新，请刷新", 409);
+	const stage = typeof req.query.stage === "string" ? req.query.stage : "";
+	if (!stage && String(p.rev) !== req.query.rev) reject("草稿已更新，请刷新", 409);
 	const part = req.params.part;
 	if (part !== "in" && part !== "out") reject("文件不存在", 404);
 	const id = key(req.params.id);
-	const point = draftOf(p.draft).cases[id];
+	const point = draftOf(
+		stagedDraft({ id: pid, rev: Number(req.query.rev), draft: String(p.draft) }, logged(res), stage),
+	).cases[id];
 	if (!point || point.source === "generated") reject("草稿没有该测试文件", 404);
 	const ref = part === "in" ? point.inFile : point.outFile;
 	const filename = id + "." + part;
@@ -477,12 +585,20 @@ routes.post(
 		const pid = Number(req.params.pid);
 		const uploads = req.files as Record<string, Express.Multer.File[]>;
 		try {
-			tx(() => {
+			const pending = tx(() => {
 				res.locals.g.user = one("SELECT id,author,admin FROM users WHERE id=?", logged(res));
 				const problemRow = problem(pid, res, true);
-				if (String(problemRow.rev) !== req.body.rev) reject("草稿已更新，请刷新", 409);
+				if (String(problemRow.rev) !== req.body.rev)
+					reject("草稿已在另一个窗口更新，本页修改仍保留", 409);
 				const id = pointNumber(req.body.key);
-				const d = draftOf(problemRow.draft);
+				const base = { id: pid, rev: Number(problemRow.rev), draft: String(problemRow.draft) };
+				const d = draftOf(
+					stagedDraft(
+						base,
+						logged(res),
+						typeof req.query.stage === "string" ? req.query.stage : "",
+					),
+				);
 				if (id in d.cases && req.body.replace !== "on") reject("同编号测试点需要明确替换", 409);
 				const input = uploads.input_file?.[0] ?? reject("请选择输入文件");
 				const output = uploads.output_file?.[0];
@@ -508,17 +624,13 @@ routes.post(
 						20 * 1024 ** 3
 				)
 					reject("每题限 200 个点、20 GiB 数据");
-				run(
-					"UPDATE problems SET draft=?,rev=rev+1,modified_at=unixepoch() WHERE id=?",
-					JSON.stringify(d),
-					pid,
-				);
+				return stageEdit(base, logged(res), d);
 			});
+			res.json(pending);
 		} catch (e) {
 			for (const f of Object.values(uploads).flat()) unlinkSync(f.path);
 			throw e;
 		}
-		res.sendStatus(204);
 	},
 );
 routes.post(["/studio/:pid", "/studio/:pid/program"], async (req, res) => {
@@ -531,21 +643,70 @@ routes.post(["/studio/:pid", "/studio/:pid/program"], async (req, res) => {
 		// Re-read authorization and revision after asynchronous ZIP decompression.
 		res.locals.g.user = one("SELECT id,author,admin FROM users WHERE id=?", logged(res));
 		const p = problem(pid, res, true);
-		if (String(p.rev) !== f.rev) reject("草稿已更新，请刷新", 409);
-		const d = draftOf(p.draft);
-		if ((f.action === "verify" || f.action === "publish") && !Object.keys(d.cases).every(isPointNumber))
-			reject("请先在测试数据页为旧名称测试点设置数字编号");
-		if (f.action === "verify") {
-			const j = run(
-				"INSERT INTO jobs(kind,problem,user,rev,payload) VALUES('verify',?,?,?,?)",
+		const uid = logged(res);
+		const base = { id: pid, rev: Number(p.rev), draft: String(p.draft) };
+		const staging = req.query.edit === "stage";
+		const committing =
+			!staging && (f.action === "commit" || f.action === "verify" || f.action === "trial");
+		const operation =
+			f.action === "trial" ? JSON.stringify(["trial", f.point, f.solution || ""]) : f.action;
+		if (committing) {
+			if (typeof f.request !== "string" || !/^[a-zA-Z0-9-]{16,64}$/.test(f.request))
+				reject("请求标识无效");
+			const previous = one(
+				"SELECT base,action,stage,destination FROM studio_commits WHERE problem=? AND owner=? AND token=?",
 				pid,
-				logged(res),
-				p.rev,
-				p.draft,
+				uid,
+				f.request,
 			);
-			return "/jobs/" + j.lastInsertRowid;
+			if (previous) {
+				if (
+					String(previous.base) !== f.rev ||
+					previous.action !== operation ||
+					previous.stage !== (req.query.stage ?? "")
+				)
+					reject("请求标识已使用", 409);
+				return String(previous.destination);
+			}
 		}
-		if (f.action === "publish") {
+		if (String(p.rev) !== f.rev) reject("草稿已在另一个窗口更新，本页修改仍保留", 409);
+		const raw = stagedDraft(base, uid, typeof req.query.stage === "string" ? req.query.stage : "");
+		if (committing) {
+			let dest: string;
+			if (f.action === "trial") {
+				const draft = draftOf(raw),
+					point = pointNumber(f.point),
+					solution = f.solution || "";
+				if (!draft.cases[point]) reject("测试点不存在");
+				if (
+					solution &&
+					(!Object.hasOwn(draft.programs, solution) ||
+						["generator", "interactor", "validator"].includes(draft.programs[solution].role))
+				)
+					reject("请选择参考解");
+				const job = run(
+					"INSERT INTO jobs(kind,problem,user,rev,payload) VALUES('trial',?,?,?,?)",
+					pid,
+					uid,
+					p.rev,
+					JSON.stringify({ ...draft, trialPoint: point, trialSolution: solution }),
+				);
+				dest = "/jobs/" + job.lastInsertRowid;
+			} else dest = commitDraft(base, uid, raw, f.action === "verify");
+			run(
+				"INSERT INTO studio_commits VALUES(?,?,?,?,?,?,?)",
+				pid,
+				uid,
+				f.request,
+				base.rev,
+				typeof req.query.stage === "string" ? req.query.stage : "",
+				operation,
+				dest,
+			);
+			return dest;
+		}
+		const d = draftOf(raw);
+		if (!staging && f.action === "publish") {
 			if (!p.published && reserved(pid)) reject("赛题将在比赛结束后自动公开", 409);
 			const version = verifiedVersion(pid, Number(p.rev), Number(f.report) || -1);
 			run("UPDATE problems SET modified_at=unixepoch(),published=? WHERE id=?", version, pid);
@@ -554,19 +715,11 @@ routes.post(["/studio/:pid", "/studio/:pid/program"], async (req, res) => {
 
 		const files = Object.fromEntries(Object.entries(req.files ?? {}).map(([k, v]) => [k, v[0]]));
 		edit(d, f, files, zip, (req.files as Record<string, Express.Multer.File[]> | undefined)?.sources);
-		run(
-			"UPDATE problems SET draft=?,rev=rev+1,modified_at=unixepoch() WHERE id=?",
-			JSON.stringify(d),
-			pid,
-		);
-		const section = req.query.section;
-		return (
-			"/studio/" +
-			pid +
-			(typeof section === "string" && /^[a-z]{1,16}$/.test(section) ? "#" + section : "")
-		);
+		return stageEdit(base, uid, d);
 	});
-	res.redirect(303, dest);
+	if (typeof dest !== "string") res.json(dest);
+	else if (req.query.response === "json") res.json({ destination: dest });
+	else res.redirect(303, dest);
 });
 routes.get("/studio/:pid/preview", (req, res) => {
 	const p = problem(Number(req.params.pid), res, true),
@@ -577,7 +730,8 @@ routes.get("/studio/:pid/preview", (req, res) => {
 		d: {
 			time: d.time,
 			memory: d.memory,
-			...sampleFields(d),
+			publicFiles: d.publicFiles ?? [],
+			samples: d.samples,
 			...(d.submissionType === "answers" && { answerCases: Object.keys(d.cases).sort() }),
 		},
 		t: localized(d, req.query.lang),
@@ -626,7 +780,6 @@ routes.get(["/p/:pid", "/p/:pid/submit"], (req, res) => {
 			title: t.title,
 			lang,
 			languages,
-			native: !!d.engine,
 			...(d.submissionType === "answers" && { answerCases: Object.keys(d.cases).sort() }),
 		});
 	}
@@ -651,7 +804,8 @@ routes.get(["/p/:pid", "/p/:pid/submit"], (req, res) => {
 		d: {
 			time: d.time,
 			memory: d.memory,
-			...sampleFields(d),
+			publicFiles: d.publicFiles ?? [],
+			samples: d.samples,
 			...(d.submissionType === "answers" && { answerCases: Object.keys(d.cases).sort() }),
 		},
 		t,
@@ -677,6 +831,28 @@ function publishedAnswers(pid: number, version: string, res: Response, req: Requ
 	if (draft.submissionType !== "answers") reject("此题不接受答案文件", 404);
 	return { draft, rev: v.rev, contest };
 }
+routes.get(["/p/:pid/attachments/:version/:digest", "/studio/:pid/attachments/:digest"], (req, res) => {
+	const pid = Number(req.params.pid);
+	const preview = req.path.startsWith("/studio/");
+	const p = problem(pid, res, preview);
+	let raw = p.draft;
+	if (!preview) {
+		const version = contestAccess(req.query.contest, pid, res)?.version ?? p.published;
+		if (!version || String(version) !== req.params.version) reject("附件版本不可访问", 404);
+		raw =
+			one("SELECT data FROM versions WHERE id=? AND problem=?", version, pid)?.data ??
+			reject("附件版本不存在", 404);
+	}
+	const file = draftOf(raw).publicFiles?.find(
+		(a) => a.digest === req.params.digest && a.name === req.query.name,
+	);
+	if (!file) reject("附件不存在", 404);
+	const blob = one("SELECT bytes FROM attachment_blobs WHERE digest=?", file.digest);
+	if (!blob) reject("附件不存在", 404);
+	res.attachment(file.name)
+		.type("application/octet-stream")
+		.send(Buffer.from(blob.bytes as Uint8Array));
+});
 routes.get("/p/:pid/inputs/:version/:key", (req, res) => {
 	const { draft } = publishedAnswers(Number(req.params.pid), req.params.version, res, req);
 	const id = key(req.params.key);
@@ -744,7 +920,6 @@ routes.post("/p/:pid", (req, res) => {
 				: offered.find((id) => id === requested || submissionLanguages[id].family === requested);
 		if (!language) reject("本题未开放此语言");
 		const selftest = req.body.operation === "selftest";
-		if (selftest && !draft.engine) reject("此题未开放自测");
 		const uploads = req.files as Record<string, Express.Multer.File[]> | undefined;
 		const codeUpload = file(req, "cpp");
 		let payload;
@@ -757,10 +932,9 @@ routes.post("/p/:pid", (req, res) => {
 		} else {
 			const source = codeUpload ? decode(codeUpload) : bounded(req.body.code);
 			if (!source.trim()) reject("源码为空");
-			payload = draft.engine ? { language, source } : source;
+			payload = { language, source };
 		}
-		if (selftest && typeof payload !== "string")
-			Object.assign(payload, { input: bounded(req.body.input ?? "") });
+		if (selftest) Object.assign(payload, { input: bounded(req.body.input ?? "") });
 		const job = run(
 			"INSERT INTO jobs(kind,problem,user,rev,version,payload) VALUES(?,?,?,?,?,?)",
 			selftest ? "selftest" : "submit",
@@ -791,6 +965,30 @@ routes.post("/jobs/:jid/rejudge", (req, res) => {
 	});
 	res.redirect(303, "/studio/" + pid);
 });
+// Only aggregate contestant executions. Checker, compiler and hidden case details stay private.
+function performanceSummary(
+	cases: { run?: Metrics; roles?: Metrics[]; passes?: { run: Metrics; roles?: Metrics[] }[] }[] | undefined,
+) {
+	let summary: Metrics | undefined;
+	for (const point of cases ?? []) {
+		let cpu = 0,
+			memory = 0,
+			measured = false;
+		for (const pass of point.passes ?? [point]) {
+			if (!pass.run) continue;
+			measured = true;
+			cpu += pass.run.cpuSeconds;
+			for (const r of pass.roles ?? [pass.run]) memory = Math.max(memory, r.memoryKiB);
+		}
+		if (measured)
+			summary = {
+				cpuSeconds: Math.max(summary?.cpuSeconds ?? 0, cpu),
+				memoryKiB: Math.max(summary?.memoryKiB ?? 0, memory),
+			};
+	}
+	return summary;
+}
+type Metrics = { cpuSeconds: number; memoryKiB: number };
 routes.get("/jobs/:jid", (req, res) => {
 	const uid = logged(res);
 	const j =
@@ -803,16 +1001,20 @@ routes.get("/jobs/:jid", (req, res) => {
 		uid,
 		j.id,
 	);
-	if (j.kind === "verify") problem(Number(j.problem), res, true);
+	if (j.kind === "verify" || j.kind === "trial") problem(Number(j.problem), res, true);
 	else if (j.user !== uid && !(j.kind === "submit" && participation?.member))
 		reject("只能查看自己的提交", 403);
 	const { result, ...job } = j;
 	const raw = JSON.parse(String(result ?? "{}"));
 	const judgement = one("SELECT id FROM judgements WHERE submission_id=? AND current=1", j.id);
 	const r =
-		j.kind === "verify"
+		j.kind === "verify" || j.kind === "trial"
 			? raw
 			: {
+					...(j.kind === "submit" &&
+						(!participation || raw.showPerformance === true) && {
+							run: performanceSummary(raw.cases),
+						}),
 					verdict: raw.verdict,
 					failedCase: raw.failedCase,
 					detail: raw.detail,
@@ -854,19 +1056,7 @@ routes.get("/jobs/:jid/data", (req, res) => {
 	if (!j.verified) reject("没有验过的数据快照", 404);
 	res.json(draftOf(j.verified).cases);
 });
-routes.get("/history", (req, res) =>
-	page(res, "history", {
-		jobs: all(
-			`SELECT j.id, j.problem, j.version, j.state, e.contest, strftime('%Y-%m-%dT%H:%M:%SZ', j.created) AS created,
-				json_extract(j.result, '$.verdict') AS verdict, json_extract(j.result, '$.failedCase') AS failedCase, json_extract(j.result, '$.scoring.score') AS score,
-				coalesce(nullif(json_extract(v.data, '$.' || json_extract(v.data, '$.default') || '.title'), ''),
-					nullif(json_extract(v.data, '$.zh.title'), ''), nullif(json_extract(v.data, '$.en.title'), '')) AS title
-			FROM jobs j LEFT JOIN versions v ON v.id=j.version LEFT JOIN contest_jobs cj ON cj.job=j.id LEFT JOIN contest_entries e ON e.id=cj.entry
-			WHERE j.user=? AND j.kind='submit' ORDER BY created DESC, j.id DESC`,
-			logged(res),
-		),
-	}),
-);
+routes.get("/history", (_req, res) => page(res, "history", { jobs: submissionHistory(logged(res)) }));
 app.use("/api", routes);
 app.use(routes);
 app.use((err: Error, _req: Request, res: Response, next: NextFunction) => {

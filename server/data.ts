@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import yauzl from "yauzl";
 import {
 	builtinCheckers,
@@ -11,8 +12,8 @@ import {
 	type Point,
 	type Role,
 } from "../shared/problem.ts";
-import { publicSamples, sampleLines, type PublicSample, type SampleGrouping } from "../shared/sample.ts";
-import { fields, reject } from "./store.ts";
+import { sampleLines, type PublicSample, type SampleGrouping } from "../shared/sample.ts";
+import { fields, reject, run } from "./store.ts";
 
 export const limit = 256 * 1024;
 export function bounded(s: unknown) {
@@ -150,13 +151,9 @@ function readGrouping(sample: PublicSample, f: Record<string, string>, grouping?
 	return grouping;
 }
 
-function updateSample(d: Draft, f: Record<string, string>, legacy = false) {
-	const samples = [...publicSamples(d)];
-	const index = legacy
-		? 0
-		: f.index === undefined
-			? samples.length
-			: integer(f.index, 0, samples.length - 1);
+function updateSample(d: Draft, f: Record<string, string>) {
+	const samples = d.samples;
+	const index = f.index === undefined ? samples.length : integer(f.index, 0, samples.length - 1);
 	if (f.action === "delete_sample") {
 		if (f.index === undefined) reject("请选择要删除的样例");
 		samples.splice(index, 1);
@@ -165,13 +162,8 @@ function updateSample(d: Draft, f: Record<string, string>, legacy = false) {
 		if (sample.input || sample.output) {
 			sample.grouping = readGrouping(sample, f, samples[index]?.grouping);
 			samples[index] = sample;
-		} else if (legacy) samples.splice(index, 1);
-		else reject("请填写样例输入或输出");
+		} else reject("请填写样例输入或输出");
 	}
-	d.samples = samples;
-	delete d.sample_in;
-	delete d.sample_out;
-	delete d.sampleGrouping;
 }
 export function edit(
 	d: Draft,
@@ -187,6 +179,68 @@ export function edit(
 		if (Object.keys(d.cases).length > 200) reject("最多 200 个测试点");
 	};
 	switch (f.action) {
+		case "delete_attachment":
+			d.publicFiles = (d.publicFiles ?? []).filter((a) => a.name !== f.name);
+			break;
+		case "attachment": {
+			const file = files.attachment;
+			if (
+				!file?.originalname ||
+				/[\\/]/.test(file.originalname) ||
+				/\p{Cc}/u.test(file.originalname) ||
+				file.originalname.length > 160
+			)
+				reject("附件文件名无效");
+			const entries = (d.publicFiles ??= []);
+			if (entries.some((a) => a.name === file.originalname)) reject("已有同名附件，请先移除旧文件");
+			if (entries.length >= 16) reject("每题最多 16 个附件");
+			const digest = createHash("sha256").update(file.buffer).digest("hex");
+			run("INSERT OR IGNORE INTO attachment_blobs VALUES(?,?)", digest, file.buffer);
+			entries.push({ name: file.originalname, digest });
+			break;
+		}
+		case "move_case": {
+			const id = pointNumber(f.key),
+				target = pointNumber(f.target);
+			const ids = Object.keys(d.cases)
+				.filter(isPointNumber)
+				.sort((a, b) => a.length - b.length || a.localeCompare(b));
+			const from = ids.indexOf(id),
+				to = ids.indexOf(target);
+			if (from < 0 || to < 0) reject("只能移动到已有测试点的位置");
+			const ordered = ids.map((k) => d.cases[k]);
+			ordered.splice(to, 0, ordered.splice(from, 1)[0]);
+			ids.forEach((key, i) => {
+				d.cases[key] = ordered[i];
+			});
+			break;
+		}
+		case "generate_script": {
+			let next = 1;
+			const lines = bounded(f.script)
+				.split(/\r?\n/)
+				.map((s) => s.trim())
+				.filter(Boolean);
+			if (!lines.length || lines.length > 200) reject("请填写 1–200 行生成命令");
+			for (const [i, line] of lines.entries()) {
+				const match = /^(\S+)\s+(.*?)\s*>\s*(\$|[1-9]\d*)$/.exec(line);
+				if (!match) reject("第 " + (i + 1) + " 行格式错误");
+				const generator = key(match[1]);
+				if (d.programs[generator]?.role !== "generator") reject("没有生成器 " + generator);
+				const argv = match[2].trim().split(/\s+/);
+				const seed = String(integer(argv.pop() ?? "", -2147483648, 2147483647));
+				if (argv.length > 16 || argv.some((a) => a.length > 100 || a.includes("\0")))
+					reject("生成参数无效");
+				while (Object.hasOwn(d.cases, String(next))) next++;
+				add(match[3] === "$" ? String(next) : match[3], {
+					source: "generated",
+					generator,
+					args: argv,
+					seed,
+				});
+			}
+			break;
+		}
 		case "statement":
 			if (f.difficulty !== undefined) {
 				const level = difficulties.find((name) => name === f.difficulty);
@@ -202,22 +256,10 @@ export function edit(
 				time: integer(f.time, 1, 10),
 				memory: integer(f.memory, 32, 512),
 			});
-			if (f.sample_in !== undefined || f.sample_out !== undefined) updateSample(d, f, true);
 			break;
 		case "sample":
 		case "delete_sample":
 			updateSample(d, f);
-			break;
-		case "point":
-			add(
-				f.key,
-				{
-					source: "upload",
-					in: decode(files.input_file?.buffer),
-					...(files.output_file && { out: decode(files.output_file.buffer) }),
-				},
-				f.replace === "on",
-			);
 			break;
 		case "zip":
 			for (const [id, p] of Object.entries(zip!)) add(id, p);
@@ -253,7 +295,6 @@ export function edit(
 			const type = f.submission_type ?? "source";
 			if (type !== "source" && type !== "answers") reject("提交类型无效");
 			d.submissionType = type;
-			delete d.answerProgram;
 			if (type === "source" && !languages.length) reject("至少选择一种提交语言");
 			d.roles = type === "answers" ? 1 : integer(f.roles || "1", 1, 16);
 			d.passes = type === "answers" ? 1 : integer(f.passes || "1", 1, 64);
@@ -330,22 +371,12 @@ export function edit(
 			} else {
 				const code = files.cpp ? decode(files.cpp.buffer) : bounded(f.code);
 				if (!code.trim()) reject("源码为空");
-				// Older paste-only clients sent C++ source without a filename.
-				const filename = files.cpp ? files.cpp.originalname : (f.source_name ?? "main.cpp");
+				const filename = files.cpp ? files.cpp.originalname : f.source_name;
 				const language =
 					sourceLanguage(filename) ?? reject("出题程序仅支持这些后缀：" + acceptedSourceExtensions);
-				d.programs[id] = { role, code, language, uploadName: filename };
+				d.programs[id] = { role, code, language, filename };
 			}
 			if (Object.keys(d.programs).length > 16) reject("最多 16 份程序");
-			break;
-		}
-		case "number_case": {
-			const old = key(f.key);
-			const id = pointNumber(f.number);
-			if (!Object.hasOwn(d.cases, old) || isPointNumber(old)) reject("只能为旧名称测试点设置编号");
-			if (Object.hasOwn(d.cases, id)) reject("编号已被使用");
-			d.cases[id] = d.cases[old];
-			delete d.cases[old];
 			break;
 		}
 		case "delete_case":

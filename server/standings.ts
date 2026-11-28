@@ -1,7 +1,10 @@
 import { all, one } from "./store.ts";
 
 export function standings(e: { id: number; start: number; end: number }, until = e.end) {
-	const teams = all("SELECT id,name FROM contest_entries WHERE contest=? ORDER BY id", e.id);
+	const teams = all(
+		"SELECT id,name FROM contest_entries WHERE contest=? AND id NOT IN (SELECT entry FROM registration_status) ORDER BY id",
+		e.id,
+	);
 	type Cell = { wrong: number; minute: number | null; pending: number };
 	const rows = teams.map((t) => ({
 		entry: Number(t.id),
@@ -19,7 +22,7 @@ export function standings(e: { id: number; start: number; end: number }, until =
 		`SELECT cj.entry,j.user,cp.position,unixepoch(j.created) AS time,j.state,json_extract(j.result,'$.verdict') AS verdict
 		FROM contest_entries e JOIN contest_jobs cj ON cj.entry=e.id JOIN jobs j ON j.id=cj.job
 		JOIN contest_problems cp ON cp.contest=e.contest AND cp.problem=j.problem
-		WHERE e.contest=? AND j.kind='submit' AND unixepoch(j.created)<? ORDER BY j.created,j.id`,
+		WHERE e.contest=? AND e.id NOT IN (SELECT entry FROM registration_status) AND j.kind='submit' AND unixepoch(j.created)<? ORDER BY j.created,j.id`,
 		e.id,
 		until,
 	);
@@ -53,7 +56,7 @@ export function awaitingResults(id: number) {
 	return !!one(
 		`SELECT 1 FROM contest_entries e JOIN contest_jobs cj ON cj.entry=e.id JOIN jobs j ON j.id=cj.job
 		JOIN contest_settings s ON s.contest=e.contest
-		WHERE e.contest=? AND j.kind='submit' AND unixepoch(j.created)<s.ends_at AND j.state<>'done' LIMIT 1`,
+		WHERE e.contest=? AND e.id NOT IN (SELECT entry FROM registration_status) AND j.kind='submit' AND unixepoch(j.created)<s.ends_at AND j.state<>'done' LIMIT 1`,
 		id,
 	);
 }

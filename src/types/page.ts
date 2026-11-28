@@ -35,20 +35,36 @@ type Result = {
 	rows?: { program: string; point: string; expected: string; actual: string; detail: string }[];
 };
 export type Pages = {
-	home: Record<string, never>;
+	home: {
+		announcements: {
+			items: { id: number; title: string; body: string; published: number }[];
+			page: number;
+			pages: number;
+		};
+		now: number;
+		contests: Event[];
+		problems: { id: number; title: string | null; difficulty: string | null }[];
+		jobs: Pages["history"]["jobs"];
+	};
 	contests: {
 		now: number;
 		admin: boolean;
 		items: (Event & { entries: number; externalOpen: number; rated: number })[];
 	};
+	registrations: {
+		event: Event;
+		closed: boolean;
+		entries: { id: number; name: string; roster: string; status: "pending" | "cancelled" | null }[];
+	};
 	contest: {
-		event: Event & { freeze: number; externalOpen: boolean; rated: boolean };
+		admin: boolean;
+		event: Event & { freeze: number; externalOpen: boolean; rated: boolean; moderated: boolean };
 		phase: "before" | "live" | "after";
 		frozen: boolean;
 		awaitingResults: boolean;
 		ratingPending: boolean;
 		problemCount: number;
-		mine: Team | null;
+		mine: (Team & { status: "pending" | "cancelled" | null }) | null;
 		teams: (Team & { members: Team[] })[];
 		members: { name: string }[];
 		problems: { id: number; title: string; position: number }[];
@@ -83,13 +99,21 @@ export type Pages = {
 		history: { id: number; name: string; ratedAt: number; rating: number }[];
 	};
 	lists: {
-		items: { id: number; title: string; team: string | null; solved: number; total: number }[];
+		items: {
+			id: number;
+			title: string;
+			team: string | null;
+			teamPublic: number;
+			solved: number;
+			total: number;
+		}[];
 		teams: Team[];
 		canPublic: boolean;
 	};
 	list: {
-		list: { id: number; title: string; teamName: string | null; revision: number };
+		list: { id: number; title: string; teamName: string | null; team_public: number; revision: number };
 		canEdit: boolean;
+		canChangeVisibility: boolean;
 		problems: { id: number; title: string; solved: number }[];
 	};
 	profile: {
@@ -131,7 +155,7 @@ export type Pages = {
 	};
 	account: { mode: string };
 	admin: { users: User[] };
-	author: { problems: { id: number; title: string; modifiedAt: number | null }[] };
+	author: { problems: { id: number; title: string; modifiedAt: number }[] };
 	studio: {
 		p: Problem & { rev: number };
 		d: Draft;
@@ -150,6 +174,7 @@ export type Pages = {
 		p: Problem;
 		d: Pick<Draft, "memory" | "time"> & {
 			samples: PublicSample[];
+			publicFiles?: Draft["publicFiles"];
 			answerCases?: string[];
 		};
 		t: Record<string, string>;
@@ -172,7 +197,6 @@ export type Pages = {
 	submit: {
 		answerCases?: string[];
 		languages: SubmissionLanguage[];
-		native: boolean;
 		p: Problem & { published: number };
 		title: string;
 		lang: string;

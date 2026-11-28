@@ -99,7 +99,7 @@ bool process(Database& db, const fs::path& artifacts, const fs::path& vendor, in
 			db, R"(SELECT j.id,h.id,j.kind,v.data,j.payload FROM jobs j JOIN queue_order q ON q.job=j.id
 			LEFT JOIN versions v ON v.id=j.version
 			LEFT JOIN judgements h ON h.submission_id=j.id AND h.current=1
-			WHERE j.state='queued' AND (j.kind IN ('verify','selftest') OR json_extract(v.data,'$.engine')='isolate-v1')
+			WHERE j.state='queued' AND j.kind IN ('verify','submit','selftest','trial')
 			ORDER BY q.ticket LIMIT 1)");
 		if (!next.step())
 			return false;
@@ -115,7 +115,8 @@ bool process(Database& db, const fs::path& artifacts, const fs::path& vendor, in
 	}
 	Json result, verified;
 	std::string snapshot;
-	const auto root = artifacts / (kind == "verify" ? "verify-" + std::to_string(submission)
+	const bool author_job = kind == "verify" || kind == "trial";
+	const auto root = artifacts / (author_job ? kind + "-" + std::to_string(submission)
 													: "judgement-" + std::to_string(judgement));
 	try {
 		// A crash may leave a partial attempt. Its directory is never reused.
@@ -132,7 +133,7 @@ bool process(Database& db, const fs::path& artifacts, const fs::path& vendor, in
 			track.step();
 		}
 		auto body = Json::parse(payload);
-		auto draft = kind == "verify" ? body : data.empty() ? Json::object() : Json::parse(data);
+		auto draft = author_job ? body : data.empty() ? Json::object() : Json::parse(data);
 		result = evaluate_site_job(kind, std::move(draft), body, pattern, vendor, verified);
 		if (!verified.is_null())
 			snapshot = verified.dump();
@@ -143,7 +144,7 @@ bool process(Database& db, const fs::path& artifacts, const fs::path& vendor, in
 	auto packed = result.dump(-1, ' ', false, Json::error_handler_t::replace);
 	Transaction tx(db);
 	Query finish(db, R"(UPDATE jobs SET result=?,verified=?,state='done' WHERE id=? AND state='running'
-		AND (kind='verify' OR EXISTS(SELECT 1 FROM judgements WHERE id=? AND current=1 AND submission_id=jobs.id)))");
+		AND (kind IN ('verify','trial') OR EXISTS(SELECT 1 FROM judgements WHERE id=? AND current=1 AND submission_id=jobs.id)))");
 	finish.bind(1, packed);
 	if (!snapshot.empty()) {
 		finish.bind(2, snapshot);
@@ -164,8 +165,7 @@ bool process(Database& db, const fs::path& artifacts, const fs::path& vendor, in
 void recover(Database& db) {
 	Transaction tx(db);
 	db.exec(R"(UPDATE jobs SET state='done',result='{"verdict":"JE","detail":"评测被中断"}'
-		WHERE state='running' AND (kind='selftest' OR version IN
-		(SELECT id FROM versions WHERE json_extract(data,'$.engine')='isolate-v1'));
+		WHERE state='running' AND kind IN ('selftest','submit');
 		CREATE TEMP TABLE retry_ids AS SELECT j.id FROM jobs j JOIN judgements h
 		ON h.submission_id=j.id AND h.current=1 WHERE h.state='done'
 		AND h.result='{"verdict":"JE","detail":"评测被中断"}';
@@ -173,7 +173,7 @@ void recover(Database& db) {
 		INSERT INTO judgements(submission_id,state) SELECT id,'queued' FROM retry_ids;
 		UPDATE jobs SET state='queued',result=NULL WHERE id IN (SELECT id FROM retry_ids);
 		DROP TABLE retry_ids;
-		UPDATE jobs SET state='queued' WHERE kind='verify' AND state='running')");
+		UPDATE jobs SET state='queued' WHERE kind IN ('verify','trial') AND state='running')");
 	tx.commit();
 }
 
@@ -215,9 +215,17 @@ void expire(Database& db, const fs::path& artifacts) {
 			track.step();
 		}
 	}
+	db.exec("DELETE FROM studio_stages WHERE expires < unixepoch()");
+	// Attachment uploads are immutable and may belong to an uncommitted studio stage.
+	db.exec(R"(WITH documents(data) AS (
+		SELECT draft FROM problems UNION ALL SELECT draft FROM studio_stages UNION ALL SELECT data FROM versions
+		UNION ALL SELECT payload FROM jobs WHERE kind='verify' UNION ALL SELECT verified FROM jobs WHERE verified IS NOT NULL
+	) DELETE FROM attachment_blobs WHERE digest NOT IN (
+		SELECT json_extract(f.value,'$.digest') FROM documents d,json_each(d.data,'$.publicFiles') f
+	))");
 	Query unused(db, R"(WITH drafts(data) AS (
-		SELECT draft FROM problems UNION ALL SELECT data FROM versions UNION ALL
-		SELECT payload FROM jobs WHERE kind='verify' UNION ALL SELECT verified FROM jobs WHERE verified IS NOT NULL
+		SELECT draft FROM problems UNION ALL SELECT draft FROM studio_stages UNION ALL SELECT data FROM versions UNION ALL
+		SELECT payload FROM jobs WHERE kind IN ('verify','trial') UNION ALL SELECT verified FROM jobs WHERE verified IS NOT NULL
 	), refs AS (
 		SELECT json_extract(c.value,'$.inFile') AS ref,json_extract(c.value,'$.outFile') AS answer
 		FROM drafts d,json_each(d.data,'$.cases') c
@@ -247,6 +255,11 @@ int run_worker(const fs::path& home, const fs::path& vendor, bool once) {
 	if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB))
 		throw std::runtime_error("native worker lock unavailable");
 	Database db(home / "oj.sqlite");
+	{
+		Query schema(db, "PRAGMA user_version");
+		if (!schema.step() || schema.number(0) != 1)
+			throw std::runtime_error("expected site database format 1");
+	}
 	auto artifacts = fs::absolute(home / "artifacts");
 	fs::create_directories(artifacts);
 	fs::permissions(artifacts, fs::perms::owner_all);

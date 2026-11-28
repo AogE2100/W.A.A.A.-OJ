@@ -11,7 +11,7 @@ int main(int argc, char** argv) {
 		if (argc == 4 && (std::string(argv[1]) == "worker" || std::string(argv[1]) == "worker-once"))
 			return run_worker(argv[2], argv[3], std::string(argv[1]) == "worker-once");
 		if (argc != 3)
-			throw std::runtime_error("usage: waaa-judge REQUEST.json NEW_RESULT_DIRECTORY");
+			throw std::runtime_error("usage: catsilicide REQUEST.json NEW_RESULT_DIRECTORY");
 		std::ifstream manifest(argv[1]);
 		auto request = Json::parse(manifest);
 		auto base = fs::absolute(argv[1]).parent_path();

@@ -1,43 +1,77 @@
 <script setup lang="ts">
-import { ref } from "vue";
-import type { PublicSample } from "../../shared/sample.ts";
-import Form from "./ActionForm.vue";
+import { computed, ref } from "vue";
 import SampleNumbering from "./SampleNumbering.vue";
-
-const props = defineProps<{ samples: PublicSample[]; revision: number }>();
-const selected = ref<number | null>(null);
-const input = ref("");
-const output = ref("");
-function select(index: number | null) {
-	selected.value = index;
-	const sample = index === null ? undefined : props.samples[index];
-	input.value = sample?.input ?? "";
-	output.value = sample?.output ?? "";
+import type { PublicSample } from "../../shared/sample.ts";
+const props = defineProps<{ samples: PublicSample[] }>();
+function row(sample?: PublicSample, original = -1) {
+	return {
+		original,
+		input: sample?.input ?? "",
+		output: sample?.output ?? "",
+		mode: sample?.grouping ? "groups" : "lines",
+		header: sample?.grouping?.countHeader ?? true,
+		groups: sample?.grouping?.groups.map((g) => g.input + " " + g.output).join("\n") ?? "",
+	};
 }
+const originals = props.samples.map(row);
+const rows = ref(originals.map((r) => ({ ...r })));
+const next = ref(row());
+const selected = ref<number | null>(null);
+const editing = computed(() => (selected.value === null ? next.value : rows.value[selected.value]));
+function append() {
+	rows.value.push(next.value);
+	next.value = row();
+	selected.value = null;
+}
+function remove(index: number) {
+	rows.value.splice(index, 1);
+	if (selected.value === index) selected.value = null;
+	else if (selected.value !== null && selected.value > index) selected.value--;
+}
+function changes() {
+	const operations: Record<string, string>[] = [];
+	for (let i = originals.length - 1; i >= 0; i--)
+		if (!rows.value.some((r) => r.original === i))
+			operations.push({ action: "delete_sample", index: String(i) });
+	for (const [index, r] of [...rows.value, next.value].entries()) {
+		if (r.original >= 0 && JSON.stringify(r) === JSON.stringify(originals[r.original])) continue;
+		if (index === rows.value.length && JSON.stringify(r) === JSON.stringify(row())) continue;
+		const op: Record<string, string> = {
+			action: "sample",
+			sample_in: r.input,
+			sample_out: r.output,
+			sample_mode: r.mode,
+			sample_groups: r.groups,
+		};
+		if (r.original >= 0) op.index = String(index);
+		if (r.header) op.sample_count_header = "on";
+		operations.push(op);
+	}
+	return operations;
+}
+defineExpose({ changes });
 </script>
 <template>
 	<div class="work-split">
 		<div>
-			<h2>公共样例 <small>{{ samples.length }} 份</small></h2>
-			<p v-if="!samples.length" class="muted">尚未添加公共样例。</p>
+			<h2>公共样例 <small>{{ rows.length }} 份</small></h2>
+			<p v-if="!rows.length" class="muted">尚未添加公共样例。</p>
 			<table v-else class="studio-table" aria-label="公共样例">
 				<thead>
 					<tr>
-						<th scope="col">样例编号</th>
-						<th scope="col">编号方式</th>
-						<th scope="col">操作</th>
+						<th>样例编号</th>
+						<th>编号方式</th>
+						<th>操作</th>
 					</tr>
 				</thead>
 				<tbody>
-					<tr v-for="(sample, index) in samples" :key="index">
-						<td>样例 {{ index + 1 }}</td>
-						<td>{{ sample.grouping ? "测试组号" : "行号" }}</td>
+					<tr v-for="(r, i) in rows" :key="i">
+						<td>样例 {{ i + 1 }}</td>
+						<td>{{ r.mode === "groups" ? "测试组号" : "行号" }}</td>
 						<td>
 							<div class="row-actions">
-								<button type="button" @click="select(index)">编辑</button>
-								<Form action-name="delete_sample" :revision="revision">
-									<button name="index" :value="index">删除</button>
-								</Form>
+								<button type="button" @click="selected = i">编辑</button
+								><button type="button" @click="remove(i)">删除</button>
 							</div>
 						</td>
 					</tr>
@@ -46,20 +80,22 @@ function select(index: number | null) {
 		</div>
 		<div class="work-side">
 			<h2>{{ selected === null ? "添加公共样例" : "编辑样例 " + (selected + 1) }}</h2>
-			<Form action-name="sample" :revision="revision" :key="selected ?? 'new'">
-				<input v-if="selected !== null" type="hidden" name="index" :value="selected" />
-				<label
-					>公共样例输入<textarea name="sample_in" v-model="input" spellcheck="false"></textarea>
-				</label>
-				<label
-					>公共样例输出<textarea name="sample_out" v-model="output" spellcheck="false"></textarea>
-				</label>
-				<SampleNumbering :grouping="selected === null ? undefined : samples[selected]?.grouping" />
-				<button>{{ selected === null ? "添加样例" : "保存样例" }}</button>
-				<button v-if="selected !== null" type="button" class="quiet" @click="select(null)">
-					取消编辑
-				</button>
-			</Form>
+			<label>公共样例输入<textarea v-model="editing.input" spellcheck="false"></textarea></label>
+			<label>公共样例输出<textarea v-model="editing.output" spellcheck="false"></textarea></label>
+			<SampleNumbering
+				v-model:mode="editing.mode"
+				v-model:header="editing.header"
+				v-model:groups="editing.groups"
+			/>
+			<button
+				v-if="selected === null"
+				type="button"
+				:disabled="!editing.input && !editing.output"
+				@click="append"
+			>
+				添加样例
+			</button>
+			<button v-else type="button" @click="selected = null">新建样例</button>
 		</div>
 	</div>
 </template>

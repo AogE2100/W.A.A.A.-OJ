@@ -64,7 +64,7 @@ async function loadSource(event: Event) {
 </script>
 <template>
 	<p class="crumb">
-		<a v-if="p.contest" :href="'/contests/' + p.contest">比赛</a><a v-else href="/">题库</a> /
+		<a v-if="p.contest" :href="'/contests/' + p.contest">比赛</a><a v-else href="/problems">题库</a> /
 		<a :href="'/p/' + p.id + ('?lang=' + lang + (p.contest ? '&contest=' + p.contest : ''))"
 			>P{{ p.id }} · {{ title }}</a
 		>
@@ -92,7 +92,6 @@ async function loadSource(event: Event) {
 			<input type="hidden" name="version" :value="p.published" />
 			<label
 				>提交语言<select name="language">
-					<option v-if="!native" value="cpp">{{ submissionLanguages.cpp.label }}</option>
 					<optgroup v-for="group in groups" :key="group.label" :label="group.label">
 						<option v-for="id in group.options" :key="id" :value="id">
 							{{ submissionLanguages[id].label }}
@@ -128,7 +127,7 @@ async function loadSource(event: Event) {
 			<SourceFiles v-else />
 			<p v-if="fileError" role="alert">{{ fileError }}</p>
 			<button :disabled="loading || !!fileError">提交评测</button>
-			<details v-if="native">
+			<details>
 				<summary>自测</summary>
 				<label>标准输入<textarea name="input" rows="3"></textarea></label>
 				<button :disabled="loading || !!fileError" name="operation" value="selftest">运行自测</button>

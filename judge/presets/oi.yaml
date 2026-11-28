@@ -8,3 +8,4 @@ scoring:
           cases: "*"
 feedback:
     showFailedCase: false
+    showPerformance: true

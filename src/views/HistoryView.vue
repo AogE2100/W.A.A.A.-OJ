@@ -55,7 +55,7 @@ const states: Record<string, string> = { queued: "排队中", running: "评测�
 	</template>
 	<div v-else class="history-empty">
 		<h2>暂无提交记录</h2>
-		<a href="/">前往题库</a>
+		<a href="/problems">前往题库</a>
 	</div>
 </template>
 

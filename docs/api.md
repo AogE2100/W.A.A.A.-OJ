@@ -1,0 +1,45 @@
+# Web 接口
+
+这些接口供同源 Vue 页面使用。下表路径均相对于 `/api`。例如浏览器访问 `/p/1` 加载应用，Vue 再请求 `GET /api/p/1` 取得题面。页面响应形如 `{ page, data, user, token }`，其中 `data` 依页面而异；文件下载和结果数据接口使用各自的响应格式。字段定义见[页面类型](../src/types/page.ts)。
+
+## 会话与表单
+
+首次 GET 页面会建立会话。客户端应保留 Cookie，每次登录或更换会话后从页面响应读取当前 `token`。普通 POST 使用 URL 编码或 multipart 表单，将令牌放入 `token` 字段。流式单点和答案文件上传改用 `X-CSRF-Token` 请求头。普通表单成功后常返回 303 及目的地址，工作台可用 `response=json` 取得 JSON。权限由服务端检查。
+
+## 常用路由
+
+| 操作       | 方法及路径                                                                                  | 行为                                                                                                                                     |
+| ---------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| 账号       | GET/POST `/account/register`、`/account/login`，POST `/account/logout`                      | 注册表单提供 `name`、`password`、`invite`。账号范围由邀请码决定                                                                          |
+| 选项与授权 | GET `/options`，POST `/options/username`、`/options/password`、`/options/invites`、`/admin` | 改密提交 `currentPassword`、`newPassword` 和 `confirmPassword`，成功后重新登录。管理员更新自己的两个邀请码时一并提交新值和页面读取的原值 |
+| 题库与练习 | GET `/problems`、`/p/:pid`、`/p/:pid/submit`，POST `/p/:pid`                                | 提交来源可为粘贴代码或上传文件，表单携带 `version`；自测使用 `operation=selftest` 和自定义输入                                           |
+| 结果       | GET `/jobs/:jid`、`/history`，POST `/jobs/:jid/rejudge`                                     | 从作业详情读状态和允许公开的判定；重评要求维护权限及可用材料                                                                             |
+| 出题       | GET `/studio`、`/studio/:pid`，POST `/problems`                                             | 列出可维护题目、读取工作台或新建草稿                                                                                                     |
+| 数据与附件 | POST `/studio/:pid/points`；GET `/p/:pid/attachments/:version/:digest`                      | 上传流式输入/输出；选手只能下载可访问正式版本公开的附件                                                                                  |
+| 答案题     | GET `/p/:pid/inputs/:version/:key`，POST `/p/:pid/answers/:version`                         | 下载公开输入，上传按点命名的答案或 ZIP，成功后返回作业号                                                                                 |
+| 队伍与题单 | GET/POST `/teams`、`/teams/:tid`、`/lists`、`/lists/:lid`                                   | 队伍动作通过 `action` 区分；编辑题单携带 `rev` 防止覆盖                                                                                  |
+| 比赛       | GET/POST `/contests`，GET `/contests/:cid`，POST `/contests/:cid/register`                  | 创建、查询、报名；访问比赛中的题面和提交入口携带 `?contest=:cid`                                                                         |
+| 报名管理   | GET `/contests/:cid/registrations`，POST `/contests/:cid/registrations/:entry`              | 管理员使用 `action=approve` 或 `cancel`                                                                                                  |
+
+## 工作台的一次写入
+
+以「修改题面后验题」为例，保留同一会话并使用以下顺序。
+
+1. GET `/studio/:pid`，记录 `data.p.rev`。编辑各区时保留未提交内容。
+2. 以 `action=statement`、`rev`、两种语言的题面字段及令牌 POST 到 `/studio/:pid?edit=stage&response=json`。响应中的 `stage` 标识这一份完整的临时草稿，后续编辑通过查询参数 `stage` 以前一份为基础。上传程序使用 `/studio/:pid/program`。
+3. POST 到 `/studio/:pid?stage=临时标识&response=json`，表单携带 `action=verify`、原 `rev`、`request` 和令牌。每次独立操作生成新 UUID，网络重试沿用原操作及 UUID，成功响应的 `destination` 指向验题任务。
+4. GET 对应作业直至完成。验题通过后，使用最新草稿修订和报告号，以 `action=publish`、`rev`、`report` POST 到工作台。仅保存退出使用 `action=commit`；调试一个点使用 `action=trial`，并提供点号 `point` 和可选参考解 `solution`。
+
+409 冲突时保留本地输入，重新核对服务器草稿，避免用新修订号直接重发旧表单。接口的完整调用示例见[工作台回归](../tests/studio.ts)和[真实 HTTP 验收](../tests/acceptance.ts)。
+
+## 其他读取入口
+
+| 路径                                       | 用途及范围                                                                                                                                    |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET `/`、`/help`                           | 首页与帮助页面数据；站内帮助正文随前端构建                                                                                                    |
+| GET/POST `/profile`                        | 读取个人资料、进度与参赛记录，更新个人资料                                                                                                    |
+| POST `/p/:pid/access`                      | 管理员设置已发布题目的对外可见性                                                                                                              |
+| GET `/studio/:pid/preview?lang=en`         | 有维护权限的用户预览草稿                                                                                                                      |
+| GET `/studio/:pid/points/:id/:part`        | `part` 为 `in` 或 `out`。传入基础 `rev`，也可指定临时 `stage`。普通上传或导入点可下载，`preview=1` 返回限长预览；生成点需通过验题查看实际数据 |
+| GET `/studio/:pid/attachments/:digest`     | 在工作台读取草稿公开附件                                                                                                                      |
+| GET `/jobs/:jid/data`、`/jobs/:jid/output` | 前者供有权限的维护者读取已验证的点数据；后者用于下载保留期内的自测输出                                                                        |

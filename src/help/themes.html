@@ -2,7 +2,7 @@
 	<h1 class="section-bar">本地主题</h1>
 	<p>
 		在「选项」中导入
-		ZIP，可先预览，再应用或取消。已保存的主题可随时切换，选择「孤星（默认）」即可恢复。主题由这个浏览器内使用本站的人共用，清理站点数据后会移除。
+		ZIP，可先预览，再应用或取消。已保存的主题可随时切换，选择「孤星（默认）」即可恢复。应用同名主题会替换已保存的版本，选择「移除当前主题」可删除正在使用的自定义主题。主题由这个浏览器内使用本站的人共用，清理站点数据后会移除。
 	</p>
 	<p>
 		<a href="/themes/example.zip" download>下载「港湾」示例主题</a>，解压后编辑根目录的
@@ -27,7 +27,28 @@
 		<code>mint</code>、<code>amber</code>、<code>brick</code>、<code>signal</code>、<code
 			>control-accent</code
 		>
-		和 <code>on-accent</code>。
+		和 <code>on-accent</code>。页面标题的三色条可随主题配色，左上角网站图标的三色条始终使用原色。
+	</p>
+	<h2>字体</h2>
+	<p>
+		在 <code>theme.json</code> 中添加可选的 <code>fonts</code> 对象。<code>ui</code> 用于界面，<code
+			>heading</code
+		>
+		用于标题，<code>reading</code> 用于阅读内容，<code>code</code>
+		用于代码和样例。每项填一个本机字体名，或填 ZIP 中的 WOFF2 文件路径。例如：
+	</p>
+	<pre>
+"fonts": {
+	"ui": "Helvetica",
+	"heading": "fonts/title.woff2",
+	"reading": "思源宋体",
+	"code": "monospace"
+}</pre>
+	<p>
+		字体文件放在
+		<code>fonts/</code>
+		下，文件名可使用英文字母、数字、下划线和短横线。包内每个字体文件都要在 fonts
+		中引用，多处可以引用同一个文件。本机缺少指定字体时会回退到站点字体。字号和行距由站点统一设置，阅读时可以使用浏览器缩放。
 	</p>
 	<h2>侧栏图标</h2>
 	<p>

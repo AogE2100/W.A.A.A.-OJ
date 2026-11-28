@@ -17,7 +17,9 @@ function paragraphs(text: string) {
 	<div class="statement-tools">
 		<p class="crumb">
 			<a v-if="p.contest" :href="'/contests/' + p.contest">比赛</a
-			><a v-else :href="preview ? '/studio' : '/'">{{ preview ? "出题" : "题库" }}</a> / P{{ p.id }}
+			><a v-else :href="preview ? '/studio' : '/problems'">{{ preview ? "出题" : "题库" }}</a> / P{{
+				p.id
+			}}
 			<template v-if="preview"> · 草稿预览</template>
 		</p>
 		<div class="switches">
@@ -85,9 +87,26 @@ function paragraphs(text: string) {
 				<h2>{{ english ? "Note" : "说明" }}</h2>
 				<p v-for="(line, i) in paragraphs(t.explanation)" :key="i">{{ line }}</p>
 			</section>
-			<section v-if="t.attachments">
+			<section v-if="t.attachments || d.publicFiles?.length">
 				<h2>{{ english ? "Attachments" : "附件" }}</h2>
-				<p v-for="(line, i) in paragraphs(t.attachments)" :key="i">{{ line }}</p>
+				<p v-for="(line, i) in paragraphs(t.attachments || '')" :key="i">{{ line }}</p>
+				<ul v-if="d.publicFiles?.length">
+					<li v-for="file in d.publicFiles" :key="file.name">
+						<a
+							:download="file.name"
+							:href="
+								(preview
+									? '/api/studio/' + p.id + '/attachments/'
+									: '/api/p/' + p.id + '/attachments/' + p.published + '/') +
+								file.digest +
+								'?name=' +
+								encodeURIComponent(file.name) +
+								eventQuery
+							"
+							>{{ file.name }}</a
+						>
+					</li>
+				</ul>
 			</section>
 		</article>
 		<aside v-if="!preview && !p.contest" class="problem-aside">
@@ -120,7 +139,7 @@ function paragraphs(text: string) {
 							v-for="tag in info.tags"
 							:key="tag"
 							class="tag"
-							:href="'/?tag=' + encodeURIComponent(tag)"
+							:href="'/problems?tag=' + encodeURIComponent(tag)"
 							>{{ tag }}</a
 						>
 					</div>

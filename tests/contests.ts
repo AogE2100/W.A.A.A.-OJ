@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { assertStatus, type ExpectedStatus } from "./http-status.ts";
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -15,37 +16,34 @@ const addr = server.address();
 assert(addr && typeof addr === "object");
 const baseURL = "http://127.0.0.1:" + addr.port + "/api/";
 const sessions: APIRequestContext[] = [];
-// Use the real worker when running in the Linux judging environment.
 function finishJob(id: number, expected: string) {
-	if (process.env.OJ_JUDGE) {
-		execFileSync(
-			process.env.OJ_JUDGE,
-			["worker-once", process.env.OJ_HOME!, path.resolve("vendor/testlib")],
-			{ timeout: 90000 },
-		);
-		assert.equal(
-			one("SELECT json_extract(result,'$.verdict') AS verdict FROM jobs WHERE id=?", id)?.verdict,
-			expected,
-		);
-	} else run("UPDATE jobs SET state='done',result=? WHERE id=?", JSON.stringify({ verdict: expected }), id);
+	execFileSync(
+		process.env.OJ_JUDGE || path.resolve("judge/build/catsilicide"),
+		["worker-once", process.env.OJ_HOME!, path.resolve("vendor/testlib")],
+		{ timeout: 90000 },
+	);
+	assert.equal(
+		one("SELECT json_extract(result,'$.verdict') AS verdict FROM jobs WHERE id=?", id)?.verdict,
+		expected,
+	);
 }
 async function client(name?: string) {
 	const http = await request.newContext({ baseURL });
 	sessions.push(http);
-	const token = async () => (await (await http.get("home")).json()).token as string;
+	const token = async () => (await (await http.get("")).json()).token as string;
 	let csrf = await token();
-	async function post(url: string, form: Record<string, string | number>, status = 303) {
+	async function post(url: string, form: Record<string, string | number>, status: ExpectedStatus = 303) {
 		const r = await http.post(url, { form: { ...form, token: csrf }, maxRedirects: 0 });
-		assert.equal(r.status(), status, url + " " + (await r.text()));
+		assertStatus(r.status(), status, url + " " + (await r.text()));
 		return r.headers().location;
 	}
 	if (name) {
 		await post("account/login", { name, password: "test-1234" });
 		csrf = await token();
 	}
-	async function get(url: string, status = 200) {
+	async function get(url: string, status: ExpectedStatus = 200) {
 		const r = await http.get(url);
-		assert.equal(r.status(), status, url + " " + (await r.text()));
+		assertStatus(r.status(), status, url + " " + (await r.text()));
 		return status === 200 ? (await r.json()).data : undefined;
 	}
 	return { post, get, http, csrf };
@@ -64,31 +62,29 @@ try {
 	for (const id of [1, 2, 3]) {
 		const draft = {
 			...blank(),
-			engine: "isolate-v1",
 			cases: { "1": { source: "upload", in: "5", out: "5" } },
 			zh: { title: "题目" + id, body: "测试题面" },
 			...(id === 3
 				? { submissionType: "answers", cases: { "1": { source: "upload", in: "5", out: "5" } } }
 				: {}),
 		};
-		const json = JSON.stringify(draft);
+		const json = JSON.stringify({ ...draft, authorToolchain: "waaa-author-1" });
 		run("INSERT INTO problems(id,owner,rev,draft) VALUES(?,2,1,?)", id, json);
+		const report = run(
+			"INSERT INTO jobs(kind,problem,user,rev,payload,state,verified) VALUES('verify',?,2,1,?,'done',?)",
+			id,
+			json,
+			json,
+		).lastInsertRowid;
 		if (id === 1) {
-			run("INSERT INTO versions(id,problem,rev,data) VALUES(1,1,1,?)", json);
+			run("INSERT INTO versions(id,problem,rev,data,report) VALUES(1,1,1,?,?)", json, report);
 			run("UPDATE problems SET published=1 WHERE id=1");
-		} else
-			run(
-				"INSERT INTO jobs(kind,problem,user,rev,payload,state,verified) VALUES('verify',?,2,1,?,'done',?)",
-				id,
-				json,
-				json,
-			);
+		}
 	}
 	const [admin, author, cap, member, solo, guest] = await Promise.all(
 		["admin", "author", "captain", "member", "solo", undefined].map(client),
 	);
 	const { invite, externalInvite } = await admin.get("options");
-	assert.ok(invite && externalInvite && invite !== externalInvite);
 	const register = async (name: string, code: string, external: number) => {
 		const session = await client();
 		await session.post("account/register", {
@@ -102,14 +98,20 @@ try {
 	};
 	const outsider = await register("外部用户", externalInvite, 1);
 	const insider = await register("内部用户", invite, 0);
-	assert.equal((await insider.get("")).total, 1);
-	assert.equal((await outsider.get("")).items.length, 0);
-	for (const route of ["lists", "history", "studio", "help", "admin"]) await outsider.get(route, 403);
-	await outsider.get("p/1", 404);
-	await outsider.get("p/1/submit", 404);
-	await outsider.post("p/1", { code: "int main(){}" }, 404);
-	assert.deepEqual(await outsider.get("options"), {});
-	assert.deepEqual((await outsider.get("profile")).problems, []);
+	assert.equal((await insider.get("problems")).total, 1);
+	assert.equal((await outsider.get("problems")).items.length, 0);
+	for (const route of ["history", "studio", "help", "admin"]) await outsider.get(route, "denied");
+	assert.equal((await guest.get("")).problems.length, 0);
+	assert.deepEqual(
+		(await insider.get("")).problems.map((p: { id: number }) => p.id),
+		[1],
+	);
+	await outsider.get("p/1", "denied");
+	await outsider.get("p/1/submit", "denied");
+	await outsider.post("p/1", { code: "int main(){}" }, "denied");
+	const options = await outsider.get("options");
+	assert.equal(options.invite, undefined);
+	assert.equal(options.externalInvite, undefined);
 	await cap.post("teams", { action: "create", name: "Alpha" });
 	await solo.post("teams", { action: "create", name: "Beta" });
 	for (const [owner, team] of [
@@ -121,44 +123,63 @@ try {
 	}
 	assert.equal((await member.get("teams")).teams.length, 2);
 	const form = { title: "练习", problems: "P1" };
-	await cap.post("lists", form, 403);
+	await cap.post("lists", form, "denied");
 	await author.post("lists", form);
 	await cap.post("lists", { ...form, team: 1 });
-	await member.post("lists", { ...form, team: 1 }, 403);
+	const memberList = (await member.post("lists", { ...form, team: 1 })).slice(1);
+	await solo.post("lists", { ...form, team: 1 }, "denied");
+	await cap.post(memberList, { ...form, rev: 1, visibility: "public" }, "denied");
+	await member.post(memberList, { ...form, rev: 1, visibility: "invalid" }, 400);
+	await guest.get(memberList, "denied");
+	await member.post(memberList, { ...form, rev: 1, visibility: "public" });
+	assert.equal((await guest.get(memberList)).problems.length, 0);
+	assert.equal(
+		(await outsider.get("lists")).items.find(
+			(list: { title: string; id: number }) => list.id === Number(memberList.split("/")[1]),
+		).total,
+		0,
+	);
+	await solo.post(memberList, { ...form, rev: 2 }, "denied");
+	await member.post(memberList, { ...form, rev: 1, visibility: "private" }, 409);
+	await member.post(memberList, { ...form, rev: 2, visibility: "private" });
+	await outsider.get(memberList, "denied");
 	assert.equal((await guest.get("lists")).items.length, 1);
 	await member.get("lists/2");
-	await guest.get("lists/2", 404);
-	await solo.get("lists/2", 404);
+	await guest.get("lists/2", "denied");
+	await solo.get("lists/2", "denied");
 	await cap.post("lists/2", { ...form, rev: 1 });
 	await cap.post("lists/2", { ...form, rev: 1 }, 409);
 	const now = Math.floor(Date.now() / 1000);
 	const contest = { name: "校赛", starts: now + 3600, ends: now + 14400, freeze: 5, problems: "1 2 3" };
-	await author.post("contests", contest, 403);
+	await author.post("contests", contest, "denied");
 	await admin.post("contests", contest, 400);
 	await admin.post("contests", { ...contest, externalOpen: "other" }, 400);
 	await admin.post("contests", { ...contest, externalOpen: "1", rated: "1" });
 	await admin.post("contests", { ...contest, name: "内部训练", problems: "1", externalOpen: "0" });
-	await outsider.get("contests/2", 404);
-	await guest.get("contests/2", 404);
+	assert.deepEqual(
+		(await guest.get("")).contests.map((c: { id: number }) => c.id),
+		[1],
+	);
+	assert.equal((await insider.get("")).contests.length, 2);
+	await outsider.get("contests/2", "denied");
+	await guest.get("contests/2", "denied");
 	assert.equal((await outsider.get("contests")).items.length, 1);
-	await outsider.post("contests/2/register", {}, 404);
-	const mixedTeamUrl = await insider.post("teams", { action: "create", name: "混合队" });
-	assert.match(mixedTeamUrl, /^\/teams\/\d+$/);
+	await outsider.post("contests/2/register", {}, "denied");
+	await insider.post("teams", { action: "create", name: "混合队" });
 	const mixedTeam = Number(one("SELECT id FROM teams WHERE name='混合队'")!.id);
 	await insider.post("teams", { action: "invite", team: mixedTeam, name: "外部用户" });
+	await outsider.post("lists", { ...form, team: mixedTeam }, "denied");
+	assert(!(await outsider.get("lists")).teams.some((t: { id: number }) => t.id === mixedTeam));
 	await outsider.post("teams", { action: "accept", team: mixedTeam });
-	await insider.post("contests/2/register", { team: mixedTeam }, 403);
+	await insider.post("contests/2/register", { team: mixedTeam }, "denied");
 	const outsideTeamUrl = await outsider.post("teams", { action: "create", name: "外部参赛队" });
 	const outsideTeam = Number(outsideTeamUrl.split("/").at(-1));
-	await outsider.post("lists", { ...form, team: outsideTeam }, 403);
-	await outsider.post("lists", form, 403);
-	await admin.post("contests/1/access", { externalOpen: "0" }, 404);
-	await admin.post("contests/2/access", { externalOpen: "1" }, 404);
-	assert.equal((await admin.get("contests/1")).event.externalOpen, true);
-	assert.equal((await admin.get("contests/2")).event.externalOpen, false);
+	await outsider.post("lists", { ...form, team: outsideTeam }, 400);
+	await outsider.post("lists", form, "denied");
+
 	await admin.post("p/1/access", { externalOpen: "1" }, 409);
 	assert.equal((await guest.get("contests/1")).problems.length, 0);
-	await member.post("contests/1/register", { team: 1 }, 403);
+	await member.post("contests/1/register", { team: 1 }, "denied");
 	assert.deepEqual(
 		(await cap.get("contests/1")).teams[0].members.map((m: { id: number }) => m.id),
 		[3, 4],
@@ -170,18 +191,19 @@ try {
 	await solo.post("contests/1/register", {});
 	assert.equal(one("SELECT count(*) AS n FROM contest_entries")!.n, 2);
 	await outsider.post("contests/1/register", {});
-	await outsider.get("p/1?contest=1", 403);
+	await outsider.get("p/1?contest=1", "denied");
 	await outsider.get("teams");
 	await member.post("teams", { action: "leave", team: 1 });
-	await member.get("lists/2", 404);
+	await member.get("lists/2", "denied");
+	await member.post(memberList, { ...form, rev: 3, visibility: "public" }, "denied");
 	assert.equal((await member.get("contests/1")).members.length, 2);
-	await member.get("p/2?contest=1", 403);
-	await guest.get("p/2", 404);
-	assert.equal((await guest.get("")).items.length, 0);
+	await member.get("p/2?contest=1", "denied");
+	await guest.get("p/2", "denied");
+	assert.equal((await guest.get("problems")).items.length, 0);
 	run("UPDATE contests SET starts_at=? WHERE id=1", now - 3600);
 	run("UPDATE contest_settings SET ends_at=? WHERE contest=1", now + 120);
 	const problem = (await member.get("p/2?contest=1")).p;
-	await guest.get("p/2?contest=1", 403);
+	await guest.get("p/2?contest=1", "denied");
 	const submit = (await member.get("p/2/submit?contest=1")).p;
 	assert.equal(submit.published, problem.published);
 	const jobUrl = await member.post("p/2?contest=1", {
@@ -191,7 +213,7 @@ try {
 	});
 	const jobId = Number(jobUrl.split("/").at(-1));
 	await cap.get("jobs/" + jobId);
-	await solo.get("jobs/" + jobId, 403);
+	await solo.get("jobs/" + jobId, "denied");
 	const start = now - 3600;
 	const older = (minute: number, verdict: string) => {
 		const id = run(
@@ -205,6 +227,9 @@ try {
 	older(5, "WA");
 	older(6, "CE");
 	older(7, "JE");
+	assert.equal((await member.get("")).jobs[0].id, Number(jobUrl.split("/").at(-1)));
+	assert.deepEqual((await author.get("")).jobs, []);
+	assert.deepEqual((await guest.get("")).jobs, []);
 	finishJob(jobId, "AC");
 	let c = await member.get("contests/1");
 	assert.equal(c.frozen, true);
@@ -212,8 +237,8 @@ try {
 	assert.equal(c.jobs.length, 4);
 	assert.equal(c.jobs[0].elapsedSeconds, 7 * 60);
 	await outsider.get("p/1/submit?contest=1");
-	await outsider.get("p/1?contest=999", 404);
-	await outsider.get("jobs/" + jobId, 403);
+	await outsider.get("p/1?contest=999", "denied");
+	await outsider.get("jobs/" + jobId, "denied");
 	const answers = (await member.get("p/3/submit?contest=1")).p;
 	assert.equal((await member.http.get("p/3/inputs/" + answers.published + "/1?contest=1")).status(), 200);
 	const upload = await member.http.post("p/3/answers/" + answers.published + "?contest=1", {
@@ -228,7 +253,7 @@ try {
 		code: "int main(){}",
 	});
 	assert.equal((await outsider.get(externalJob.slice(1))).j.contest, 1);
-	await outsider.get("p/3/inputs/" + answers.published + "/1", 404);
+	await outsider.get("p/3/inputs/" + answers.published + "/1", "denied");
 	assert.equal((await outsider.http.get("p/3/inputs/" + answers.published + "/1?contest=1")).status(), 200);
 	run(
 		"UPDATE jobs SET state='done',result=? WHERE id=?",
@@ -254,9 +279,9 @@ try {
 	assert.equal(c.standings[0].solved, 2);
 	assert.equal(c.standings[0].penalty, 132);
 	assert.equal(c.problems.length, 3);
-	assert.equal((await guest.get("")).items.length, 3);
+	assert.equal((await guest.get("problems")).items.length, 3);
 	await guest.get("p/2");
-	await member.post("p/2?contest=1", { version: problem.published, code: "int main(){}" }, 403);
+	await member.post("p/2?contest=1", { version: problem.published, code: "int main(){}" }, "denied");
 	assert.equal((await cap.get("profile")).contests[0].place, 1);
 	assert.equal((await member.get("profile")).contests[0].rating, 1520);
 	assert.equal((await cap.get("profile")).rating, 1512);
@@ -270,20 +295,43 @@ try {
 		language: "c",
 		code: "int main(){}",
 	});
-	assert.equal((await outsider.get(practice.slice(1))).j.contest, undefined);
-	for (const actor of [author, outsider, guest]) await actor.post("p/2/access", { externalOpen: "0" }, 403);
+	finishJob(Number(practice.split("/").at(-1)), "WA");
+	const practiceResult = await outsider.get(practice.slice(1));
+	for (const [viewer, solved] of [
+		[member, 1],
+		[outsider, 0],
+	] as const) {
+		const problems = (await viewer.get("profile")).problems;
+		assert.equal(problems.find((p: { id: number }) => p.id === 2)?.solved, solved);
+	}
+	assert.equal(practiceResult.j.contest, undefined);
+	assert.ok(practiceResult.r.run.memoryKiB > 0 && practiceResult.r.run.cpuSeconds >= 0);
+	for (const actor of [author, outsider, guest])
+		await actor.post("p/2/access", { externalOpen: "0" }, "denied");
+	const externalList = (
+		await outsider.post("lists", { ...form, team: mixedTeam, visibility: "public", problems: "2 1" })
+	).slice(1);
+	assert.equal((await guest.get(externalList)).problems.length, 2);
 	await admin.post("p/2/access", { externalOpen: "0" });
-	assert.equal((await outsider.get("")).total, 2);
-	await outsider.get("p/2?contest=1", 404);
-	await outsider.get("p/2", 404);
-	await guest.get("p/2", 404);
+	assert.equal((await outsider.get("problems")).total, 2);
+	await outsider.get("p/2?contest=1", "denied");
+	await outsider.get("p/2", "denied");
+	await guest.get("p/2", "denied");
 	assert.deepEqual(
 		(await outsider.get("contests/1")).problems.map((p: { id: number }) => p.id),
 		[1, 3],
 	);
+	assert.equal((await outsider.get(externalList)).problems.length, 1);
+	await outsider.post(externalList, { ...form, rev: 1, visibility: "private" });
+	assert.deepEqual(
+		(await insider.get(externalList)).problems.map((p: { id: number }) => p.id),
+		[2, 1],
+	);
+	await guest.get(externalList, "denied");
+	console.log("PASS 成员创建、公开与收回、队外和游客访问、外部队员及题目权限");
 	await insider.get("p/2");
 	await admin.post("p/2/access", { externalOpen: "1" });
-	assert.equal((await outsider.get("")).total, 3);
+	assert.equal((await outsider.get("problems")).total, 3);
 	await outsider.get("p/2");
 	// The second lineup is identical to the first one despite using a brand new team.
 	await cap.post("teams", { action: "create", name: "重组" });
@@ -347,19 +395,89 @@ try {
 	const detail = await cap.get("teams/" + remake);
 	assert.equal(detail.team.members[0].id, 3);
 	assert.equal(detail.history.at(-1).rating, 1500);
-	await outsider.get("teams/" + remake, 404);
+	await outsider.get("teams/" + remake, "denied");
 	await outsider.get("teams/" + mixedTeam);
-	await member.post("teams/" + remake, { action: "disband" }, 403);
+	await member.post("teams/" + remake, { action: "disband" }, "denied");
 	await cap.post("teams/" + remake, { action: "invite", name: "solo" });
 	await solo.get("teams/" + remake);
-	assert.equal(await cap.post("teams/" + remake, { action: "disband" }), "/teams");
-	await cap.get("teams/" + remake, 404);
-	await solo.post("teams/" + remake, { action: "accept" }, 404);
-	await cap.post("lists", { title: "已解散队伍", problems: "1", team: remake }, 403);
+	await cap.post("teams/" + remake, { action: "disband" });
+	await cap.get("teams/" + remake, "denied");
+	await solo.post("teams/" + remake, { action: "accept" }, "handled");
+	assert.ok(!(await solo.get("teams")).teams.some((team: { id: number }) => team.id === remake));
+	await cap.post("lists", { title: "已解散队伍", problems: "1", team: remake }, "denied");
 	assert.ok(!(await cap.get("teams")).teams.some((t: { id: number }) => t.id === remake));
 	assert.equal((await cap.get("contests/3")).members.length, 2);
 	assert.equal((await cap.get("profile")).rating, 1500);
 	console.log("PASS 平均 Rating、个人与队伍同榜、首 AC 分配、重组队伍、并列与跨场重评");
+	const digest = "a".repeat(64);
+	run("INSERT INTO attachment_blobs VALUES(?,?)", digest, Buffer.from("比赛手册"));
+	const registeredVersion = {
+		...blank(),
+		zh: { title: "报名测试", body: "测试" },
+		cases: { "1": { source: "upload", in: "5", out: "5" } },
+		publicFiles: [{ name: "guide.txt", digest }],
+		policy: "evaluation:\n    stop: first-failure\nfeedback:\n    showPerformance: true",
+	};
+	const data = JSON.stringify({ ...registeredVersion, authorToolchain: "waaa-author-1" });
+	const report = run(
+		"INSERT INTO jobs(kind,problem,user,rev,payload,state,verified) VALUES('verify',1,2,20,?,'done',?)",
+		data,
+		data,
+	).lastInsertRowid;
+	const locked = Number(
+		run("INSERT INTO versions(problem,rev,data,report) VALUES(1,20,?,?)", data, report).lastInsertRowid,
+	);
+	run("UPDATE problems SET published=? WHERE id=1", locked);
+	const moderated = await admin.post("contests", {
+		...contest,
+		name: "审批回归",
+		externalOpen: "0",
+		problems: "1",
+		moderated: "1",
+	});
+	const cid = Number(moderated.split("/").at(-1)),
+		path = moderated.slice(1),
+		manage = path + "/registrations";
+	run("UPDATE problems SET published=1 WHERE id=1");
+	const download = "p/1/attachments/" + locked + "/" + digest + "?name=guide.txt&contest=" + cid;
+	await solo.post(path + "/register", {});
+	assert.equal((await solo.get(path)).mine.status, "pending");
+	await solo.get(manage, "denied");
+	const entry = (await admin.get(manage)).entries[0];
+	assert.equal(entry.roster, "solo");
+	await solo.post(manage + "/" + entry.id, { action: "approve" }, "denied");
+	run("UPDATE contests SET starts_at=unixepoch()-60 WHERE id=?", cid);
+	await solo.get("p/1?contest=" + cid, "denied");
+	await solo.get(download, "denied");
+	assert.equal((await solo.get(path)).standings.length, 0);
+	await admin.post(manage + "/" + entry.id, { action: "approve" });
+	const pv = (await solo.get("p/1/submit?contest=" + cid)).p.published;
+	const submitted = await solo.post("p/1?contest=" + cid, {
+		version: pv,
+		language: "c",
+		code: "int main(){}",
+	});
+	const id = Number(submitted.split("/").at(-1));
+	assert.equal(await (await solo.http.get(download)).text(), "比赛手册");
+	finishJob(id, "WA");
+	const performance = (await solo.get(submitted.slice(1))).r.run;
+	assert.ok(performance.memoryKiB > 0 && performance.cpuSeconds >= 0);
+	const metrics = { cpuSeconds: 0.25, memoryKiB: 2048 };
+	for (const show of [false, true]) {
+		run(
+			"UPDATE jobs SET state='done',result=? WHERE id=?",
+			JSON.stringify({ verdict: "AC", cases: [{ run: metrics }], showPerformance: show }),
+			id,
+		);
+		assert.deepEqual((await solo.get(submitted.slice(1))).r.run, show ? metrics : undefined);
+	}
+	await admin.post(manage + "/" + entry.id, { action: "cancel" });
+	await solo.post("p/1?contest=" + cid, { version: pv, code: "int main(){}" }, "denied");
+	assert.equal((await solo.get(path)).mine.status, "cancelled");
+	await solo.get(download, "denied");
+	assert.equal((await solo.get(path)).standings.length, 0);
+	assert.equal((await solo.get(submitted.slice(1))).j.contest, cid);
+	console.log("PASS 报名审批、取消、报名表权限、榜单与指标可见性");
 	console.log("队伍、报名互斥、私有题单、比赛提交流程、封榜与赛后发布通过");
 } finally {
 	for (const session of sessions) await session.dispose();

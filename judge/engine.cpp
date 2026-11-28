@@ -32,64 +32,35 @@ struct Language {
 	std::vector<std::string> run;
 };
 
-Language language(const std::string& id) {
-	if (id == "cpp" || id == "c") {
-		bool cpp = id == "cpp";
-		std::string source = cpp ? "main.cpp" : "main.c";
-		return {source,
-				"program",
-				{cpp ? "/usr/bin/g++" : "/usr/bin/gcc", cpp ? "-std=c++17" : "-std=c17", "-O2", "-pipe",
-				 source, "-o", "program", "-lm"},
-				{"./program"}};
-	}
-	if (id == "python3")
-		return {"main.py",
-				"main.py",
-				{"/usr/bin/pypy3", "-m", "py_compile", "main.py"},
-				{"/usr/bin/pypy3", "main.py"}};
-	if (id == "java")
-		return {"Main.java",
-				"classes",
-				{"/usr/bin/javac", "-encoding", "UTF-8", "-d", "classes", "Main.java"},
-				{"/usr/bin/java", "-XX:+UseSerialGC", "-cp", "classes", "Main"}};
-	if (id == "kotlin")
-		return {"Main.kt",
-				"classes",
-				{"/usr/bin/kotlinc", "Main.kt", "-d", "classes"},
-				{"/usr/bin/java", "-XX:+UseSerialGC", "-cp", "classes:/usr/share/java/kotlin-stdlib.jar",
-				 "MainKt"}};
-	throw std::runtime_error("unsupported language: " + id);
-}
-
 constexpr char author_profile[] = "waaa-author-1";
 
 Language author_language(const std::string& id) {
-	const std::string base = "/usr/local/lib/" + std::string(author_profile) + "/";
-	auto lang = language(id);
+	const auto base = "/usr/local/lib/" + std::string(author_profile) + "/";
 	if (id == "cpp" || id == "c") {
-		lang.compile[0] = base + (id == "cpp" ? "gcc/g++" : "gcc/gcc");
-		lang.compile[1] = id == "cpp" ? "-std=gnu++20" : "-std=gnu11";
-	} else if (id == "python3") {
-		lang.compile[0] = lang.run[0] = base + "pypy/bin/pypy3";
-	} else if (id == "java") {
-		lang.compile[0] = base + "jdk/bin/javac";
-		lang.run[0] = base + "jdk/bin/java";
-	} else if (id == "kotlin") {
-		auto home = base + "kotlinc";
-		lang.compile = {base + "jdk/bin/java", "-Xmx512m", "-XX:+UseSerialGC", "-cp",
-						home + "/lib/kotlin-compiler.jar", "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
-						"-kotlin-home", home, "-jdk-home", base + "jdk", "-d", "classes", lang.source};
-		lang.run[0] = base + "jdk/bin/java";
-		lang.run[3] = "classes:" + home + "/lib/kotlin-stdlib.jar";
+		const bool cpp = id == "cpp";
+		const std::string source = cpp ? "main.cpp" : "main.c";
+		return {source, "program", {base + (cpp ? "gcc/g++" : "gcc/gcc"), cpp ? "-std=gnu++20" : "-std=gnu11",
+				"-O2", "-pipe", source, "-o", "program", "-lm"}, {"./program"}};
 	}
-	if (!fs::exists(lang.compile.front()))
-		throw std::runtime_error("missing author toolchain: " + lang.compile.front());
-	return lang;
+	if (id == "python3") {
+		const auto python = base + "pypy/bin/pypy3";
+		return {"main.py", "main.py", {python, "-m", "py_compile", "main.py"}, {python, "main.py"}};
+	}
+	if (id == "java")
+		return {"Main.java", "classes", {base + "jdk/bin/javac", "-encoding", "UTF-8", "-d", "classes", "Main.java"},
+				{base + "jdk/bin/java", "-XX:+UseSerialGC", "-cp", "classes", "Main"}};
+	if (id == "kotlin") {
+		const auto home = base + "kotlinc";
+		return {"Main.kt", "classes", {base + "jdk/bin/java", "-Xmx512m", "-XX:+UseSerialGC", "-cp",
+				home + "/lib/kotlin-compiler.jar", "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
+				"-kotlin-home", home, "-jdk-home", base + "jdk", "-d", "classes", "Main.kt"},
+				{base + "jdk/bin/java", "-XX:+UseSerialGC", "-cp", "classes:" + home + "/lib/kotlin-stdlib.jar", "MainKt"}};
+	}
+	throw std::runtime_error("unsupported language: " + id);
 }
 
 Language published_tool(const Json& request, const std::string& id) {
-	if (!request.contains("authorToolchain")) return language(id);
-	if (request.at("authorToolchain") != author_profile)
+	if (request.value("authorToolchain", std::string(author_profile)) != author_profile)
 		throw std::runtime_error("unknown author toolchain profile");
 	return author_language(id);
 }
@@ -105,7 +76,7 @@ Language contestant_language(const std::string& id) {
 		}
 		if (variant == "java17") {
 			const std::string bin = "/usr/local/lib/waaa-jdk-17.0.17/bin/";
-			auto lang = language("java");
+			auto lang = author_language("java");
 			lang.compile.front() = bin + "javac";
 			lang.run.front() = bin + "java";
 			if (!fs::exists(lang.compile.front()) || !fs::exists(lang.run.front()))
@@ -114,7 +85,7 @@ Language contestant_language(const std::string& id) {
 		}
 		return author_language(variant);
 	}
-	return language(id);
+	return author_language(id);
 }
 
 Json record(const Execution& r) {
@@ -473,11 +444,19 @@ Json judge(const Json& request, const fs::path& root) {
 	waaa::Policy policy;
 	if (request.contains("policy"))
 		policy = waaa::Policy::load(request.at("policy").get<std::string>(), cases);
+	result["showPerformance"] = policy.show_performance;
 	result["cases"] = Json::array();
 	std::string verdict = "AC";
 	unsigned index = 0;
 	bool stop = false;
-	for (const auto& [id, point] : cases.items()) {
+	auto order = request.value("caseOrder", std::vector<std::string>{});
+	if (!request.contains("caseOrder"))
+		for (const auto& item : cases.items())
+			order.push_back(item.key());
+	if (order.size() != cases.size() || std::set<std::string>(order.begin(), order.end()).size() != order.size())
+		throw std::invalid_argument("invalid case order");
+	for (const auto& id : order) {
+		const auto& point = cases.at(id);
 		Json row = {{"id", id}};
 		if (stop) {
 			row["verdict"] = "SKIPPED";
@@ -618,7 +597,7 @@ fs::path checker_source(const Json& draft, const fs::path& root, const fs::path&
 	return root / "checker.cpp";
 }
 
-Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor) {
+Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, bool trial) {
 	const auto store = root.parent_path().parent_path() / "points";
 	Json rows = Json::array();
 	auto row = [&](const std::string& program, const std::string& point, const std::string& expected,
@@ -631,15 +610,17 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor) {
 	};
 	auto report = [&](bool passed) -> Json { return {{"passed", passed}, {"rows", rows}}; };
 	const auto& programs = draft.at("programs");
+	const auto trial_point = trial ? draft.at("trialPoint").get<std::string>() : "";
+	const auto trial_solution = trial ? draft.value("trialSolution", "") : "";
 	const auto& localized = draft.at(draft.at("default").get<std::string>());
 	const bool answers = draft.value("submissionType", "source") == "answers";
 	bool has_wrong = std::any_of(programs.begin(), programs.end(), [](const Json& p) {
 		return std::set<std::string>{"WA", "RE", "TLE", "PE", "POINTS"}.count(
 				   p.at("role").get<std::string>()) != 0;
 	});
-	if (localized.value("title", "").empty() || localized.value("body", "").empty() ||
+	if ((!trial && (localized.value("title", "").empty() || localized.value("body", "").empty())) ||
 		draft.at("cases").empty() || !programs.contains("validator") ||
-		(!answers && (!programs.contains("main") || !has_wrong))) {
+		(!answers && (!programs.contains("main") || (!trial && !has_wrong)))) {
 		row("配置", "—", "可验题", answers ? "缺少题面、数据或输入校验器" : "缺少题面、数据、主标程、校验器或预期错误解");
 		return report(false);
 	}
@@ -653,11 +634,17 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor) {
 	std::map<std::string, Program> bins;
 	int program_number = 0;
 	for (const auto& [id, p] : programs.items()) {
+		if (trial && p.at("role") == "generator" &&
+			id != draft.at("cases").at(trial_point).value("generator", ""))
+			continue;
+		if (!trial_solution.empty() && id != trial_solution && id != "main" && id != "validator" &&
+			id != "interactor" && p.at("role") != "generator")
+			continue;
 		auto dir = root / ("program-" + std::to_string(++program_number));
 		fs::create_directory(dir);
 		write_file(dir / "source", p.at("code"));
 		Json files = nullptr;
-		if (p.contains("filename")) {
+		if (p.contains("extraFiles")) {
 			files = Json::array({{{"name", p.at("filename")}, {"path", (dir / "source").string()}}});
 			for (const auto& f : p.at("extraFiles")) {
 				auto file = dir / ("source-" + std::to_string(files.size()));
@@ -665,7 +652,7 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor) {
 				files.push_back({{"name", f.at("name")}, {"path", file.string()}});
 			}
 		}
-		auto program = build(author_language(p.value("language", "cpp")), dir / "source", dir / "build",
+		auto program = build(author_language(p.at("language").get<std::string>()), dir / "source", dir / "build",
 							 files.is_null() ? vendor / "testlib.h" : fs::path{}, files);
 		if (program.build.status != "OK") {
 			row(id, "编译", "OK", program.build.status, read_file(dir / "build/stderr", 2048));
@@ -674,7 +661,6 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor) {
 		bins.emplace(id, std::move(program));
 	}
 	Task task;
-	task.answer_program = draft.value("answerProgram", false);
 	task.roles = draft.value("roles", 1);
 	if (task.roles < 1 || task.roles > 16 || (task.roles > 1 && !bins.count("interactor"))) {
 		row("通信", "配置", "交互器", "角色配置无效");
@@ -703,7 +689,7 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor) {
 	Limits limits{draft.at("time"), 2 * draft.at("time").get<double>() + 1, draft.at("memory"), 8192,
 				  64};
 	size_t test_number = 0;
-	const auto tests = draft.value("toolTests", Json::object());
+	const auto tests = trial ? Json::object() : draft.value("toolTests", Json::object());
 	for (const auto& [id, t] : tests.items()) {
 		auto dir = root / ("tool-test-" + std::to_string(++test_number));
 		fs::create_directory(dir);
@@ -728,13 +714,23 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor) {
 		if (expected != actual)
 			return report(false);
 	}
-	std::map<std::string, fs::path> points;
+	std::vector<std::pair<std::string, fs::path>> points;
 	size_t point_number = 0;
 	uintmax_t bytes = 0;
-	for (auto& [key, point] : draft.at("cases").items()) {
+	std::vector<std::string> ids;
+	for (const auto& item : draft.at("cases").items())
+		ids.push_back(item.key());
+	std::sort(ids.begin(), ids.end(), [](const auto& a, const auto& b) {
+		return a.size() == b.size() ? a < b : a.size() < b.size();
+	});
+	draft["caseOrder"] = ids;
+	for (const auto& key : ids) {
+		if (trial && key != trial_point)
+			continue;
+		auto& point = draft.at("cases").at(key);
 		auto dir = root / ("case-" + std::to_string(++point_number));
 		fs::create_directory(dir);
-		points[key] = dir;
+		points.emplace_back(key, dir);
 		if (point.at("source") == "generated") {
 			auto gen = point.at("generator").get<std::string>();
 			if (!programs.contains(gen) || programs.at(gen).at("role") != "generator") {
@@ -800,7 +796,7 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor) {
 	program_number = 0;
 	for (const auto& [id, p] : programs.items()) {
 		const std::string role = p.at("role");
-		if (role == "generator" || role == "validator" || role == "interactor")
+		if ((!trial_solution.empty() && id != trial_solution) || role == "generator" || role == "validator" || role == "interactor")
 			continue;
 		const std::string expected = role == "main" ? "AC" : role;
 		std::string overall = "AC";
@@ -835,6 +831,11 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor) {
 			if (actual == "JE" || overall == "AC" || (actual != "AC" && overall == expected))
 				overall = actual;
 		}
+		if (trial) {
+			if (overall == "JE")
+				passed = false;
+			continue;
+		}
 		row(id, "整题", expected, overall, expected == "WA" && overall == "AC" ? "覆盖不足" : "");
 		if (overall != expected)
 			passed = false;
@@ -845,14 +846,9 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor) {
 
 Json evaluate_site_job(const std::string& kind, Json draft, const Json& payload, const fs::path& root,
 					   const fs::path& vendor, Json& verified) {
-	if (kind == "verify") {
-		if (draft.value("answerProgram", false) && !draft.contains("submissionType")) {
-			draft["submissionType"] = "answers";
-			draft.erase("answerProgram");
-		}
-		auto report = verify_draft(draft, root, vendor);
-		if (report.at("passed").get<bool>()) {
-			draft["engine"] = "isolate-v1";
+	if (kind == "verify" || kind == "trial") {
+		auto report = verify_draft(draft, root, vendor, kind == "trial");
+		if (kind == "verify" && report.at("passed").get<bool>()) {
 			draft["authorToolchain"] = author_profile;
 			verified = std::move(draft);
 		}
@@ -862,7 +858,7 @@ Json evaluate_site_job(const std::string& kind, Json draft, const Json& payload,
 	Json request = {{"mode", answers ? "answers" : kind == "selftest" ? "selftest" : "batch"},
 					{"time", draft.value("time", 2)}, {"memory", draft.value("memory", 256)}};
 	if (!answers) {
-		request["language"] = payload.is_string() ? "cpp" : payload.at("language");
+		request["language"] = payload.at("language");
 		if (payload.contains("files")) {
 			request["files"] = Json::array();
 			for (const auto& f : payload.at("files")) {
@@ -871,7 +867,7 @@ Json evaluate_site_job(const std::string& kind, Json draft, const Json& payload,
 				request["files"].push_back({{"name", f.at("name")}, {"path", path.string()}});
 			}
 		} else {
-			write_file(root / "source", payload.is_string() ? payload : payload.at("source"));
+			write_file(root / "source", payload.at("source"));
 			request["source"] = (root / "source").string();
 		}
 	}
@@ -879,19 +875,19 @@ Json evaluate_site_job(const std::string& kind, Json draft, const Json& payload,
 		write_file(root / "input", payload.at("input"));
 		request["input"] = (root / "input").string();
 	} else {
-		if (draft.contains("authorToolchain")) request["authorToolchain"] = draft.at("authorToolchain");
+		request["authorToolchain"] = draft.at("authorToolchain");
 		request["checker"] = checker_source(draft, root, vendor).string();
 		request["testlib"] = (vendor / "testlib.h").string();
-		request["answerProgram"] = draft.value("answerProgram", false);
 		request["roles"] = draft.value("roles", 1);
 		request["passes"] = draft.value("passes", 1);
 		if (draft.at("programs").contains("interactor")) {
 			const auto& interactor = draft.at("programs").at("interactor");
 			write_file(root / "interactor-source", interactor.at("code"));
 			request["interactor"] = (root / "interactor-source").string();
-			request["interactorLanguage"] = interactor.value("language", "cpp");
+			request["interactorLanguage"] = interactor.at("language");
 		}
 		request["cases"] = Json::object();
+		if (draft.contains("caseOrder")) request["caseOrder"] = draft.at("caseOrder");
 		size_t ordinal = 0;
 		for (const auto& [id, point] : draft.at("cases").items()) {
 			auto prefix = root / std::to_string(++ordinal);

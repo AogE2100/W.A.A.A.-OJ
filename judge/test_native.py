@@ -43,7 +43,7 @@ class JudgeTests(unittest.TestCase):
 		report = self.execute(request)
 		self.assertEqual(report["verdict"], "OK", report)
 		self.assertEqual((self.work / "results" / report["outputFile"]).read_bytes(), b"81")
-		self.assertIn("memoryKiB", report["run"])
+		self.assertGreaterEqual(report["run"]["memoryKiB"], 0)
 
 	def test_batch_first_failure(self):
 		request = {
@@ -57,9 +57,24 @@ class JudgeTests(unittest.TestCase):
 		report = self.execute(request)
 		self.assertEqual(report["verdict"], "WA", report)
 		self.assertNotIn("failedCase",report)
+		self.assertFalse(report["showPerformance"])
 		self.assertEqual([(p["id"], p["verdict"]) for p in report["cases"]],
 			[("a", "AC"), ("b", "WA"), ("c", "SKIPPED")])
 
+
+	def test_numeric_order_and_contest_performance_override(self):
+		request = {
+			"mode": "batch", "language": "c", "time": 1, "memory": 64,
+			"source": self.write("s.c", "int main(){}"), "testlib": str(TESTLIB / "testlib.h"),
+			"checker": str(TESTLIB / "checkers/lcmp.cpp"), "caseOrder": ["2","10"],
+			"cases": {k: {"input": self.write(k+".in",""), "answer": self.write(k+".ans","1")} for k in ["10","2"]},
+			"policy": self.write("policy.yaml","evaluation:\n    stop: first-failure\nfeedback:\n    showPerformance: true")
+		}
+		report = self.execute(request)
+		self.assertTrue(report["showPerformance"])
+		self.assertEqual([(p["id"],p["verdict"]) for p in report["cases"]],[("2","WA"),("10","SKIPPED")])
+		self.assertGreaterEqual(report["cases"][0]["run"]["cpuSeconds"], 0)
+		self.assertGreaterEqual(report["cases"][0]["run"]["memoryKiB"], 0)
 
 	def test_timeout_feedback_uses_case_id(self):
 		request = {
@@ -227,7 +242,7 @@ int main(int argc, char** argv) {
 				"validator": {"role": "validator", "language": "c", "code": '#include <stdio.h>\n#if __GNUC__ != 13 || __GNUC_MINOR__ != 2 || __GNUC_PATCHLEVEL__ != 0 || defined(__STRICT_ANSI__) || __STDC_VERSION__ != 201112L\n#error Wrong C toolchain\n#endif\nint main(void){int n;return scanf("%d",&n)!=1||n!=42;}'},
 				"main": {"role": "main", "language": "java", "code": "public class Main {public static void main(String[] a){if(!Runtime.version().toString().startsWith(\"21.0.4+\"))throw new Error();System.out.println(new java.util.Scanner(System.in).nextInt());}}"},
 				"other": {"role": "AC", "language": "kotlin", "code": "fun main(){check(KotlinVersion.CURRENT == KotlinVersion(1,9,24));println(readLine()!!)}"},
-				"wrong": {"role": "WA", "code": '#include <iostream>\n#if __GNUC__ != 13 || __GNUC_MINOR__ != 2 || __GNUC_PATCHLEVEL__ != 0 || defined(__STRICT_ANSI__) || __cplusplus != 202002L\n#error Wrong C++ toolchain\n#endif\nint main(){std::cout<<0;}'},
+				"wrong": {"role": "WA", "language": "cpp", "code": '#include <iostream>\n#if __GNUC__ != 13 || __GNUC_MINOR__ != 2 || __GNUC_PATCHLEVEL__ != 0 || defined(__STRICT_ANSI__) || __cplusplus != 202002L\n#error Wrong C++ toolchain\n#endif\nint main(){std::cout<<0;}'},
 			},
 		}
 		with sqlite3.connect(self.work / "oj.sqlite") as db:
@@ -240,16 +255,65 @@ int main(int argc, char** argv) {
 			verified = json.loads(db.execute("SELECT verified FROM jobs").fetchone()[0])
 			self.assertEqual(verified["authorToolchain"], "waaa-author-1")
 
+	def test_expected_wa_requires_a_wrong_answer(self):
+		draft = {
+			"default": "en", "en": {"title": "Echo", "body": "Echo."}, "time": 1, "memory": 64,
+			"cases": {"1": {"source": "upload", "in": "1", "out": "1"}},
+			"programs": {
+				"main": {"role": "main", "language": "c", "code": '#include <stdio.h>\nint main(){puts("1");}'},
+				"validator": {"role": "validator", "language": "c", "code": "int main(){}"},
+			},
+			"checker": {"kind": "custom", "code": '#include "testlib.h"\nint main(int c,char**v){registerTestlibCmd(c,v); if(ouf.readInt()==2)quitf(_fail,"checker failure"); quitf(_ok,"ok");}'},
+		}
+		with sqlite3.connect(self.work/"oj.sqlite") as db:
+			db.executescript((TESTLIB.parents[1]/"server/schema.sql").read_text())
+			for point, expected, source in [
+				("编译", "RE", "invalid"), ("1", "RE", "int main(){return 1;}"), ("1", "TLE", "int main(){for(;;){}}"),
+				("1", "JE", '#include <stdio.h>\nint main(){puts("2");}'),
+				("1", "OLE", '#include <stdio.h>\nint main(){for(;;)putchar(65);}'),
+			]:
+				with self.subTest(point=point, expected=expected):
+					draft["programs"]["wrong"] = {"role":"WA", "language":"c", "code":source}
+					job = db.execute("INSERT INTO jobs(kind,rev,payload) VALUES('verify',1,?)",(json.dumps(draft),)).lastrowid
+					db.commit()
+					subprocess.run([BINARY,"worker-once",self.work,TESTLIB],check=True,timeout=90)
+					result,snapshot = db.execute("SELECT result,verified FROM jobs WHERE id=?",(job,)).fetchone()
+					report = json.loads(result)
+					self.assertFalse(report["passed"],report)
+					self.assertIsNone(snapshot)
+					actual = [(r["program"], r["point"], r["actual"]) for r in report["rows"]]
+					self.assertIn(("wrong", point, expected), actual, report)
+
+	def test_pending_studio_point_lifetime(self):
+		ref = "1/pending"
+		point = self.work / "points" / ref
+		point.parent.mkdir(parents=True)
+		point.write_text("pending input")
+		with sqlite3.connect(self.work / "oj.sqlite") as db:
+			db.executescript((TESTLIB.parents[1] / "server/schema.sql").read_text())
+			draft = json.dumps({"cases": {"1": {"inFile": ref}}})
+			db.execute("INSERT INTO studio_stages VALUES('stage',1,1,1,?,unixepoch()+86400)", (draft,))
+			db.execute("INSERT INTO point_files(ref) VALUES(?)", (ref,))
+			db.commit()
+			command = [BINARY, "worker-once", self.work, TESTLIB]
+			subprocess.run(command, check=True)
+			self.assertTrue(point.is_file())
+			db.execute("UPDATE studio_stages SET expires=0")
+			db.commit()
+			subprocess.run(command, check=True)
+			self.assertFalse(point.exists())
+
 	def test_output_file_replay_and_expiry(self):
 		ref = "1/" + "b" * 32
 		path = self.work / "points" / ref
 		path.parent.mkdir(parents=True)
 		path.write_bytes(b"42\n")
-		manifest = {"engine":"isolate-v1","submissionType":"answers","programs":{},
+		manifest = {"submissionType":"answers","authorToolchain":"waaa-author-1","programs":{},
 			"cases":{"one":{"source":"upload","in":"public","out":"42\n"}}}
 		with sqlite3.connect(self.work/"oj.sqlite") as db:
 			db.executescript((TESTLIB.parents[1]/"server/schema.sql").read_text())
-			db.execute("INSERT INTO versions(id,problem,rev,data) VALUES(1,1,1,?)",(json.dumps(manifest),))
+			report = db.execute("INSERT INTO jobs(kind,problem,rev,payload,state,verified) VALUES('verify',1,1,?,'done',?)",(json.dumps(manifest),json.dumps(manifest))).lastrowid
+			db.execute("INSERT INTO versions(id,problem,rev,data,report) VALUES(1,1,1,?,?)",(json.dumps(manifest),report))
 			db.execute("INSERT INTO point_files(ref) VALUES(?)",(ref,))
 			db.execute("INSERT INTO jobs(kind,problem,rev,version,payload) VALUES('submit',1,1,1,?)",
 				(json.dumps({"answers":{"one":{"outFile":ref}}}),))
@@ -257,7 +321,7 @@ int main(int argc, char** argv) {
 			command = [BINARY,"worker-once",self.work,TESTLIB]
 			env = dict(os.environ, OJ_RETENTION_DAYS="0")
 			subprocess.run(command,env=env,check=True)
-			result = json.loads(db.execute("SELECT result FROM jobs").fetchone()[0])
+			result = json.loads(db.execute("SELECT result FROM jobs WHERE kind='submit'").fetchone()[0])
 			self.assertEqual(result["verdict"], "AC", result)
 			self.assertNotIn("compile",result)
 			saved = next((self.work/"artifacts").glob("judgement-*"))
@@ -265,7 +329,7 @@ int main(int argc, char** argv) {
 			self.assertEqual(json.loads(replay.stdout)["verdict"],"AC")
 			subprocess.run(command,env=env,check=True)
 			self.assertFalse(path.exists())
-			self.assertEqual(db.execute("SELECT payload FROM jobs").fetchone()[0], "null")
+			self.assertEqual(db.execute("SELECT payload FROM jobs WHERE kind='submit'").fetchone()[0], "null")
 
 	def test_worker(self):
 		db = sqlite3.connect(self.work/"oj.sqlite")
@@ -288,12 +352,31 @@ int main(int argc, char** argv) {
 		with sqlite3.connect(self.work/"oj.sqlite") as db:
 			db.executescript((TESTLIB.parents[1]/"server/schema.sql").read_text())
 			db.execute("INSERT INTO problems(id,rev,draft) VALUES(1,1,'{}')")
-			db.execute("INSERT INTO versions(id,problem,rev,data) VALUES(1,1,1,'{}'),(2,1,2,'{}')")
+			for rev in [1,2]:
+				report = db.execute("INSERT INTO jobs(kind,problem,rev,payload,state,verified) VALUES('verify',1,?,'{}','done','{}')",(rev,)).lastrowid
+				db.execute("INSERT INTO versions(id,problem,rev,data,report) VALUES(?,1,?,'{}',?)",(rev,rev,report))
 			db.execute("INSERT INTO contests(id,name,starts_at) VALUES(1,'test',0)")
 			db.execute("INSERT INTO contest_problems(contest,problem,version,position) VALUES(1,1,1,0)")
 			db.commit()
 			subprocess.run([BINARY,"worker-once",self.work,TESTLIB],check=True,timeout=60)
 			self.assertEqual(db.execute("SELECT id FROM versions").fetchall(), [(1,)])
+
+	def test_worker_refuses_unknown_database_before_recovery(self):
+		with sqlite3.connect(self.work / "oj.sqlite") as db:
+			db.executescript((TESTLIB.parents[1] / "server/schema.sql").read_text())
+			db.execute("INSERT INTO jobs(kind,rev,payload,state) VALUES('selftest',1,'{}','running')")
+			for version in (0, 2):
+				with self.subTest(version=version):
+					db.execute(f"PRAGMA user_version={version}")
+					db.commit()
+					attempt = subprocess.run([BINARY, "worker-once", self.work, TESTLIB],
+						capture_output=True, text=True, timeout=10)
+					self.assertNotEqual(attempt.returncode, 0)
+					diagnostic = json.loads(attempt.stdout)
+					self.assertEqual(diagnostic["verdict"], "JE")
+					self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (version,))
+					self.assertEqual(db.execute("SELECT state,result FROM jobs").fetchall(), [("running", None)])
+					self.assertEqual(db.execute("SELECT current,state FROM judgements").fetchall(), [(1, "running")])
 
 	def test_interruption_and_expiry(self):
 		db = sqlite3.connect(self.work/"oj.sqlite")

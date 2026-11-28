@@ -102,6 +102,8 @@ Box::Box(fs::path log_directory) : logs(std::move(log_directory)) {
 		auto args = arguments();
 		if (const char* quota = std::getenv("OJ_BOX_QUOTA"))
 			args.push_back(std::string("--quota=") + quota);
+		// An isolate process can briefly outlive a killed worker and still hold this box.
+		args.push_back("--wait");
 		args.push_back("--init");
 		if (invoke(args, "/dev/null", logs / "init.out", logs / "init.err"))
 			throw std::runtime_error("isolate init failed; see " + (logs / "init.err").string());

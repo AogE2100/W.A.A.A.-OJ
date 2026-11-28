@@ -17,6 +17,7 @@ struct Group {
 struct Policy {
 	bool stop_on_failure = true;
 	bool show_failed_case = false;
+	bool show_performance = false;
 	double raw_maximum = 1;
 	std::vector<Group> groups;
 	static Policy load(const std::filesystem::path& file, const nlohmann::json& cases);
