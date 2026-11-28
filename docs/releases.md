@@ -22,11 +22,11 @@ judge/bin/catsilicide request.json result
 ## cafe 首次准备
 
 1. 将 `oj.siornya.cafe` 的 DNS 指向服务器。安装 Nginx、Certbot、curl 和 Ubuntu 运行库（`libsqlite3-0 libyaml-cpp0.8`）。在启用 cgroup v2 的主机安装 IOI isolate 2.7 并启动 `isolate.service`。按项目 README 安装编译工具与 `judge/install-toolchains.sh`，保留系统 GCC 和原有 Node。Web 使用包内 Node。
-2. 将下列命令从含 `deploy/` 的项目目录执行，以 `siornya` 为 SSH 部署用户示例。服务账号运行应用，部署账号负责切换版本，数据库保存在独立的 `/var/lib/waaa-oj`。先用 Certbot 为该域名签发证书。Nginx 配置单独保存在 cafe 的 `~/.config/waaa-oj/nginx/`。首次签发使用该目录中的 HTTP 临时配置，取得证书后切换为正式配置。
+2. 将下列命令从含 `deploy/` 的项目目录执行，使用管理员账号安装服务，`deploy` 为 cafe 的 SSH 部署用户。服务账号运行应用，部署账号负责切换版本，数据库保存在独立的 `/var/lib/waaa-oj`。先用 Certbot 为该域名签发证书。Nginx 配置单独保存在 cafe 的 `~/.config/waaa-oj/nginx/`。首次签发使用该目录中的 HTTP 临时配置，取得证书后切换为正式配置。
 
 ```sh
 getent passwd waaa >/dev/null || sudo useradd --system --user-group --home-dir /var/lib/waaa-oj --shell /usr/sbin/nologin waaa
-sudo install -d -m 755 -o siornya -g "$(id -gn siornya)" /var/www/oj /var/www/oj/releases
+sudo install -d -m 755 -o deploy -g deploy /var/www/oj /var/www/oj/releases
 sudo install -m 644 deploy/waaa-web.service deploy/catsilicide.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable waaa-web.service catsilicide.service
@@ -40,8 +40,8 @@ sudo install -m 644 "$HOME/.config/waaa-oj/nginx/oj" /etc/nginx/sites-available/
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-3. 使用 `sudo visudo -f /etc/sudoers.d/waaa-deploy` 授予部署用户重启这两个单元的权限，例如 `siornya ALL=(root) NOPASSWD: /usr/bin/systemctl restart waaa-web.service catsilicide.service`。更新 Nginx 或 unit 模板时由管理员重新安装并校验。
-4. 在 GitHub 配置 `SERVER_HOST`、`SERVER_USER`、`SERVER_SSH_KEY`、`SERVER_KNOWN_HOSTS`，非 22 端口额外配置 `SERVER_PORT`。前三项与 cafe 参考工作流同名，值需在 OJ 仓库可用。`SERVER_KNOWN_HOSTS` 填入与连接主机、端口匹配且已核对指纹的 OpenSSH known_hosts 记录。`cafe` 是本机 SSH 别名，runner 需要能直连的主机地址。
+3. 使用 `sudo visudo -f /etc/sudoers.d/waaa-deploy` 授予部署用户重启这两个单元的权限，例如 `deploy ALL=(root) NOPASSWD: /usr/bin/systemctl restart waaa-web.service catsilicide.service`。更新 Nginx 或 unit 模板时由管理员重新安装并校验。
+4. 在 OJ 仓库的 GitHub Actions Secrets 中配置 `SERVER_HOST`、`SERVER_USER` 和 `SERVER_SSH_KEY`。使用非 22 端口时还需配置 `SERVER_PORT`。这四项与 cafe 部署工作流同名，SSH 和 SCP 均使用 `StrictHostKeyChecking=no`。`SERVER_HOST` 填写 runner 能直连的主机地址。
 5. 标签部署会在 `/var/www/oj/releases/` 解包并校验，切换 `current`，重启服务并检查 Web 和 worker。升级前备份持久目录。健康检查失败时脚本尝试切回上一个程序目录。初次上线后以 waaa 账号初始化管理员。
 
 ```sh

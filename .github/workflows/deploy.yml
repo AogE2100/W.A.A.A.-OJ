@@ -23,14 +23,12 @@ jobs:
                   SERVER_USER: ${{ secrets.SERVER_USER }}
                   SERVER_PORT: ${{ secrets.SERVER_PORT || '22' }}
                   SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
-                  KNOWN_HOSTS: ${{ secrets.SERVER_KNOWN_HOSTS }}
               run: |
                   set -euo pipefail
                   umask 077
                   mkdir -p ~/.ssh
                   printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy
-                  printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-                  opts=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -i ~/.ssh/deploy)
+                  opts=(-o BatchMode=yes -o StrictHostKeyChecking=no -o IdentitiesOnly=yes -i ~/.ssh/deploy)
                   target="$SERVER_USER@$SERVER_HOST"
                   remote=$(ssh "${opts[@]}" -p "$SERVER_PORT" "$target" 'mktemp -d /var/www/oj/releases/build.XXXXXXXX')
                   [[ "$remote" =~ ^/var/www/oj/releases/build\.[a-zA-Z0-9]+$ ]]

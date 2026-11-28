@@ -25,8 +25,9 @@ fetch() {
 }
 # apt verifies the packages against the signed Noble release index.
 gccver=13.2.0-23ubuntu4
+package_triple=${triple//_/-}
 packages=()
-for package in "gcc-13-$triple" "g++-13-$triple" "cpp-13-$triple" libgcc-13-dev libstdc++-13-dev; do
+for package in "gcc-13-$package_triple" "g++-13-$package_triple" "cpp-13-$package_triple" libgcc-13-dev libstdc++-13-dev; do
 	packages+=("$package=$gccver")
 done
 apt-get download "${packages[@]}"
