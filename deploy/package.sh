@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $(uname -s) == Linux ]]
+case $(uname -m) in
+	x86_64) arch=x64 ;;
+	aarch64) arch=arm64 ;;
+	*) echo "Unsupported architecture" >&2; exit 1 ;;
+esac
+out=${1:?output directory required}
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+oj="$work/oj"
+judge="$work/judge"
+mkdir -p "$oj/bin" "$oj/judge" "$judge/bin"
+cp -R dist server shared judge/presets "$oj/"
+mv "$oj/presets" "$oj/judge/"
+cp package.json pnpm-workspace.yaml pnpm-lock.yaml "$oj/"
+(cd "$oj" && pnpm install --prod --frozen-lockfile --ignore-scripts)
+nodebin=$(node -p 'process.execPath')
+cp "$nodebin" "$oj/bin/node"
+cp "$(dirname "$nodebin")/../LICENSE" "$oj/bin/NODE-LICENSE"
+cp judge/build/waaa-judge "$judge/bin/"
+cp -R vendor/testlib judge/presets "$judge/"
+cp judge/install*toolchains.sh "$judge/"
+cp docs/releases.md "$oj/README.md"
+cp docs/releases.md "$judge/README.md"
+
+# Exercise each entry point from the staged package, outside the source tree.
+(cd "$oj" && PORT=18923 OJ_HOME="$work/state" exec bin/node server/web.ts) &
+web=$!
+trap 'kill "$web" 2>/dev/null || true; rm -rf "$work"' EXIT
+curl -fsS --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:18923/api/home | node -e '
+	let raw = ""; process.stdin.on("data", c => raw += c);
+	process.stdin.on("end", () => { if (JSON.parse(raw).page !== "home") process.exit(1); });'
+"$judge/bin/waaa-judge" worker-once "$work/state" "$judge/testlib"
+kill "$web"
+wait "$web" || true
+trap 'rm -rf "$work"' EXIT
+tar -C "$work" -czf "$out/waaa-linux-$arch.tar.gz" oj judge
+if [[ ${COMPONENTS:-false} == true ]]; then
+	for part in oj judge; do
+		tar -C "$work" -czf "$out/waaa-$part-linux-$arch.tar.gz" "$part"
+	done
+fi
+(cd "$out" && for file in *.tar.gz; do sha256sum "$file" > "$file.sha256"; done)

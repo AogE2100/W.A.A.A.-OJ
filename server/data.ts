@@ -1,6 +1,7 @@
 import yauzl from "yauzl";
 import {
 	builtinCheckers,
+	difficulties,
 	isPointNumber,
 	acceptedSourceExtensions,
 	sourceLanguage,
@@ -187,6 +188,11 @@ export function edit(
 	};
 	switch (f.action) {
 		case "statement":
+			if (f.difficulty !== undefined) {
+				const level = difficulties.find((name) => name === f.difficulty);
+				if (f.difficulty && !level) reject("难度无效");
+				d.difficulty = level;
+			}
 			if (f.default !== "zh" && f.default !== "en") reject("默认语言无效");
 			for (const lang of ["zh", "en"] as const)
 				d[lang] = Object.fromEntries(fields.map((k) => [k, bounded(f[lang + "_" + k] ?? "").trim()]));

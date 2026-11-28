@@ -1,9 +1,19 @@
 import type { PublicSample } from "../../shared/sample.ts";
 import type { Draft, SubmissionLanguage } from "../../shared/problem.ts";
 
-type User = { id: number; name: string; admin: number; author: number };
-type Problem = { id: number; published: number | null };
+export type User = { id: number; name: string; admin: number; author: number; external: number };
+type Problem = {
+	id: number;
+	published: number | null;
+	contest?: number;
+	canSubmit?: boolean;
+	archive?: boolean;
+};
+type Team = { id: number; name: string };
+type TeamInfo = Team & { captain: number; joined: number; rating: number; members: Team[] };
+type Event = { id: number; name: string; start: number; end: number };
 type Job = {
+	contest?: number;
 	judgement?: number;
 	canRejudge?: boolean;
 	id: number;
@@ -15,6 +25,7 @@ type Job = {
 };
 type Result = {
 	verdict?: string;
+	failedCase?: string;
 	detail?: string;
 	passed?: boolean;
 	scoring?: { score: number; maximum: number };
@@ -25,7 +36,78 @@ type Result = {
 };
 export type Pages = {
 	home: Record<string, never>;
+	contests: {
+		now: number;
+		admin: boolean;
+		items: (Event & { entries: number; externalOpen: number; rated: number })[];
+	};
+	contest: {
+		event: Event & { freeze: number; externalOpen: boolean; rated: boolean };
+		phase: "before" | "live" | "after";
+		frozen: boolean;
+		awaitingResults: boolean;
+		ratingPending: boolean;
+		problemCount: number;
+		mine: Team | null;
+		teams: (Team & { members: Team[] })[];
+		members: { name: string }[];
+		problems: { id: number; title: string; position: number }[];
+		standings: {
+			entry: number;
+			name: string;
+			place: number;
+			rating: number | null;
+			delta: number | null;
+			solved: number;
+			penalty: number;
+			cells: Record<number, { wrong: number; minute: number | null; pending: number }>;
+		}[];
+		jobs: {
+			id: number;
+			elapsedSeconds: number | null;
+			problem: number;
+			name: string;
+			state: string;
+			verdict: string | null;
+			score: number | null;
+			failedCase: string | null;
+		}[];
+	};
+	teams: {
+		uid: number;
+		teams: TeamInfo[];
+	};
+	team: {
+		uid: number;
+		team: TeamInfo;
+		history: { id: number; name: string; ratedAt: number; rating: number }[];
+	};
+	lists: {
+		items: { id: number; title: string; team: string | null; solved: number; total: number }[];
+		teams: Team[];
+		canPublic: boolean;
+	};
+	list: {
+		list: { id: number; title: string; teamName: string | null; revision: number };
+		canEdit: boolean;
+		problems: { id: number; title: string; solved: number }[];
+	};
+	profile: {
+		rating: number;
+		info: { motto: string; email: string; blog: string };
+		problems: { id: number; difficulty: string | null; solved: number }[];
+		contests: {
+			id: number;
+			name: string;
+			started: number;
+			ratedAt: number;
+			place: number | null;
+			rating: number | null;
+			delta: number | null;
+		}[];
+	};
 	help: Record<string, never>;
+	options: { invite?: string; externalInvite?: string };
 	index: {
 		q: string;
 		tag: string;
@@ -41,18 +123,27 @@ export type Pages = {
 			tags: string[];
 			solved: boolean;
 			personalStatus: string | null;
+			score: number | null;
+			failedCase: string | null;
 			accepted: number;
 			submissions: number;
 		}[];
 	};
 	account: { mode: string };
-	admin: { invites: { code: string }[]; users: User[] };
+	admin: { users: User[] };
 	author: { problems: { id: number; title: string; modifiedAt: number | null }[] };
 	studio: {
 		p: Problem & { rev: number };
 		d: Draft;
-		submissions: { id: number; state: string; verdict: string | null; material: number }[];
-		reports: (Pick<Job, "id" | "rev" | "state"> & { passed: number })[];
+		submissions: {
+			id: number;
+			state: string;
+			verdict: string | null;
+			score: number | null;
+			failedCase: string | null;
+			material: number;
+		}[];
+		reports: (Pick<Job, "id" | "rev" | "state"> & { passed: number; verdict: string | null })[];
 	};
 	problem: {
 		lang: "zh" | "en";
@@ -63,23 +154,38 @@ export type Pages = {
 		};
 		t: Record<string, string>;
 		preview?: boolean;
-		info?: { provider: string | null; tags: string[]; submissions: number; accepted: number };
-		recent?: (Pick<Job, "id" | "state"> & { created: string; verdict: string | null })[];
+		info?: {
+			externalOpen?: boolean;
+			accessLocked?: boolean;
+			provider: string | null;
+			tags: string[];
+			submissions: number;
+			accepted: number;
+		};
+		recent?: (Pick<Job, "id" | "state"> & {
+			created: string | null;
+			verdict: string | null;
+			score: number | null;
+			failedCase: string | null;
+		})[];
 	};
 	submit: {
 		answerCases?: string[];
 		languages: SubmissionLanguage[];
 		native: boolean;
-		p: { id: number; published: number };
+		p: Problem & { published: number };
 		title: string;
 		lang: string;
 	};
 	history: {
 		jobs: (Pick<Job, "id" | "problem" | "state"> & {
 			version: number | null;
+			contest?: number;
 			created: string | null;
 			title: string | null;
 			verdict: string | null;
+			score: number | null;
+			failedCase: string | null;
 		})[];
 	};
 	job: { j: Job; r: Result };

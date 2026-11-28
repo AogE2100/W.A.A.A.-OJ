@@ -1,16 +1,19 @@
 <script setup lang="ts">
+import { verdictClass, verdictLabel } from "../verdict.ts";
 import Form from "../components/ActionForm.vue";
 import type { Pages } from "../types/page.ts";
 defineProps<Pages["job"]>();
 </script>
 <template>
-	<p class="meta">P{{ j.problem }} · 修订 r{{ j.rev }}</p>
+	<p class="meta">P{{ j.problem }}</p>
 	<h1 class="section-bar">{{ j.kind === "verify" ? "验题报告" : "提交结果" }} #{{ j.id }}</h1>
 	<p v-if="j.state !== 'done'" role="status">
 		{{ j.state === "queued" ? "排队中，等待 worker" : "评测中" }}
 	</p>
 	<template v-else-if="j.kind === 'verify'"
-		><h2 class="result" :class="r.passed ? 'good' : 'bad'">{{ r.passed ? "验题通过" : "验题未通过" }}</h2>
+		><h2 class="result" :class="r.verdict ? verdictClass(r.verdict) : r.passed ? 'good' : 'bad'">
+			{{ r.verdict || (r.passed ? "验题通过" : "验题未通过") }}
+		</h2>
 		<p>{{ r.detail }}</p>
 		<p v-if="r.passed"><a :href="'/api/jobs/' + j.id + '/data'">查看验过的输入与标准输出</a></p>
 		<div class="sheet table-scroll">
@@ -36,8 +39,10 @@ defineProps<Pages["job"]>();
 			</table>
 		</div> </template
 	><template v-else
-		><h2 class="result" :class="r.verdict === 'AC' ? 'good' : 'bad'">{{ r.verdict }}</h2>
-		<p>评测 #{{ j.judgement }} <span v-if="j.version">· 正式版本 v{{ j.version }}</span></p>
+		><h2 class="result" :class="verdictClass(r.verdict, r.scoring?.score)">
+			{{ verdictLabel(r.verdict, r.failedCase) }}
+		</h2>
+		<p v-if="j.judgement">评测 #{{ j.judgement }}</p>
 		<p v-if="r.scoring">得分 {{ r.scoring.score }} / {{ r.scoring.maximum }}</p>
 		<template v-if="j.kind === 'selftest' && r.output !== undefined">
 			<h3>程序输出</h3>
@@ -50,7 +55,12 @@ defineProps<Pages["job"]>();
 		<pre v-if="r.detail">{{ r.detail }}</pre>
 	</template>
 	<Form v-if="j.canRejudge" :target="'/jobs/' + j.id + '/rejudge'"><button>重新评测</button></Form>
-	<a :href="j.kind === 'verify' ? '/studio/' + j.problem + '#verify' : '/p/' + j.problem">{{
-		j.kind === "verify" ? "返回工作台" : "查看题目"
-	}}</a>
+	<a
+		:href="
+			j.kind === 'verify'
+				? '/studio/' + j.problem + '#verify'
+				: '/p/' + j.problem + (j.contest ? '?contest=' + j.contest : '')
+		"
+		>{{ j.kind === "verify" ? "返回工作台" : "查看题目" }}</a
+	>
 </template>

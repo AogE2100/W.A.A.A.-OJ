@@ -2,7 +2,7 @@
 import { onMounted } from "vue";
 
 // These HTML fragments are maintained in the repository and bundled with the site.
-const files = import.meta.glob<string>("../../docs/*.html", {
+const files = import.meta.glob<string>("../help/*.html", {
 	eager: true,
 	query: "?raw",
 	import: "default",

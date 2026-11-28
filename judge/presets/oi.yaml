@@ -6,3 +6,5 @@ scoring:
           points: 100
           method: mean
           cases: "*"
+feedback:
+    showFailedCase: false

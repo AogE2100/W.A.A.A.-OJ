@@ -89,11 +89,11 @@ td:last-child {
 }
 @media (hover: hover) {
 	.edit-link:hover span {
-		background: #e8dfc9;
+		background: light-dark(#e8dfc9, #383838);
 	}
 }
 .edit-link:active span {
-	background: #dfd5bc;
+	background: light-dark(#dfd5bc, #434343);
 }
 .edit-link:focus-visible {
 	outline: 2px solid var(--ink);

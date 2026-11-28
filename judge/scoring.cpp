@@ -30,7 +30,7 @@ Policy Policy::load(const std::filesystem::path& file, const Json& cases) {
 	if (std::filesystem::file_size(file) > 65536)
 		throw std::invalid_argument("policy exceeds 64 KiB");
 	auto root = YAML::LoadFile(file.string());
-	keys(root, {"evaluation", "scoring"});
+	keys(root, {"evaluation", "scoring", "feedback"});
 	auto evaluation = root["evaluation"];
 	keys(evaluation, {"stop"});
 	std::string stop = evaluation["stop"].as<std::string>();
@@ -38,6 +38,11 @@ Policy Policy::load(const std::filesystem::path& file, const Json& cases) {
 		throw std::invalid_argument("invalid evaluation.stop");
 	Policy policy;
 	policy.stop_on_failure = stop == "first-failure";
+	if (auto feedback = root["feedback"]) {
+		keys(feedback, {"showFailedCase"});
+		if (auto show = feedback["showFailedCase"])
+			policy.show_failed_case = show.as<bool>();
+	}
 	auto scoring = root["scoring"];
 	if (!scoring)
 		return policy;

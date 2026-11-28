@@ -1,0 +1,38 @@
+name: Deploy
+on: workflow_call
+permissions:
+    contents: read
+concurrency:
+    group: deploy-oj-production
+    cancel-in-progress: false
+jobs:
+    deploy:
+        runs-on: ubuntu-24.04
+        environment:
+            name: production
+            url: https://oj.siornya.cafe
+        steps:
+            - uses: actions/checkout@v6
+            - name: Download published bundle
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: gh release download "$GITHUB_REF_NAME" --dir package --pattern 'waaa-linux-x64.tar.gz*'
+            - name: Install published bundle
+              env:
+                  SERVER_HOST: ${{ secrets.SERVER_HOST }}
+                  SERVER_USER: ${{ secrets.SERVER_USER }}
+                  SERVER_PORT: ${{ secrets.SERVER_PORT || '22' }}
+                  SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+                  KNOWN_HOSTS: ${{ secrets.SERVER_KNOWN_HOSTS }}
+              run: |
+                  set -euo pipefail
+                  umask 077
+                  mkdir -p ~/.ssh
+                  printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy
+                  printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+                  opts=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -i ~/.ssh/deploy)
+                  target="$SERVER_USER@$SERVER_HOST"
+                  remote=$(ssh "${opts[@]}" -p "$SERVER_PORT" "$target" 'mktemp -d /var/www/oj/releases/build.XXXXXXXX')
+                  [[ "$remote" =~ ^/var/www/oj/releases/build\.[a-zA-Z0-9]+$ ]]
+                  scp "${opts[@]}" -P "$SERVER_PORT" package/* "$target:$remote/"
+                  ssh "${opts[@]}" -p "$SERVER_PORT" "$target" "cd '$remote' && bash -s" < deploy/activate.sh

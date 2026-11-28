@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { verdictClass, verdictLabel } from "../verdict.ts";
 import { computed, onMounted, onUnmounted, ref, watch, watchEffect } from "vue";
 import type { Pages } from "../types/page.ts";
 import {
 	builtinCheckers,
+	difficulties,
 	pointNumberPattern,
 	problemLanguages,
 	acceptedSourceExtensions,
@@ -106,7 +108,7 @@ function returnToSection(event: SubmitEvent) {
 const currentReport = computed(() => props.reports.find((report) => report.rev === props.p.rev));
 function reportStatus(report?: Pages["studio"]["reports"][number]) {
 	if (!report) return "尚未验题";
-	if (report.state === "done") return report.passed ? "验题通过" : "验题未通过";
+	if (report.state === "done") return report.verdict || (report.passed ? "验题通过" : "验题未通过");
 	return report.state === "queued" ? "排队中" : "运行中";
 }
 </script>
@@ -172,7 +174,9 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 					<aside class="work-side release-summary">
 						<h2>验题与发布</h2>
 						<p class="meta">当前修订 r{{ p.rev }}</p>
-						<strong>{{ reportStatus(currentReport) }}</strong>
+						<strong :class="verdictClass(currentReport?.verdict)">{{
+							reportStatus(currentReport)
+						}}</strong>
 						<p>正式版本 · {{ p.published ? "v" + p.published : "尚未发布" }}</p>
 						<a class="button" href="#verify">进入验题与发布</a>
 					</aside>
@@ -222,6 +226,12 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 								<option v-for="(label, lang) in languages" :key="lang" :value="lang">
 									{{ label }}
 								</option>
+							</select></label
+						>
+						<label
+							>难度<select name="difficulty" :value="d.difficulty ?? ''">
+								<option value="">未分级</option>
+								<option v-for="level in difficulties" :key="level">{{ level }}</option>
 							</select></label
 						>
 						<label>标签<input name="tags" :value="d.tags" /></label>
@@ -492,7 +502,10 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 				<Form action-name="verify" :revision="p.rev"><button>验证 r{{ p.rev }}</button></Form>
 				<template v-for="j in reports" :key="j.id"
 					><p>
-						<a :href="'/jobs/' + j.id">报告 #{{ j.id }} · r{{ j.rev }}</a> {{ reportStatus(j) }}
+						<a :href="'/jobs/' + j.id">报告 #{{ j.id }} · r{{ j.rev }}</a> <span
+							:class="verdictClass(j.verdict)"
+							>{{ reportStatus(j) }}</span
+						>
 					</p>
 					<Form v-if="j.passed && j.rev === p.rev" action-name="publish" :revision="p.rev"
 						><input type="hidden" name="report" :value="j.id" /><button>
@@ -503,7 +516,10 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 				<details v-if="submissions.length">
 					<summary>最近提交与重评</summary>
 					<div v-for="job in submissions" :key="job.id">
-						提交 #{{ job.id }} · {{ job.verdict ?? job.state }}
+						提交 #{{ job.id }} ·
+						<span class="status" :class="verdictClass(job.verdict, job.score)">{{
+							verdictLabel(job.verdict, job.failedCase) ?? job.state
+						}}</span>
 						<Form
 							v-if="job.state === 'done' && job.material"
 							:target="'/jobs/' + job.id + '/rejudge'"

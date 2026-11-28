@@ -1,0 +1,12 @@
+name: Release with standalone packages
+on:
+    push:
+        tags: ["v[0-9]+.[0-9]+.[0-9]+-split"]
+permissions:
+    contents: write
+jobs:
+    release:
+        uses: ./.github/workflows/release.yml
+        with:
+            components: true
+        secrets: inherit

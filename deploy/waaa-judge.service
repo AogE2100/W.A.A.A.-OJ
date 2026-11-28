@@ -1,0 +1,15 @@
+[Unit]
+Description=W.A.A.A. OJ judging worker
+Requires=waaa-web.service isolate.service
+After=waaa-web.service isolate.service
+
+[Service]
+User=waaa
+Group=waaa
+WorkingDirectory=/var/www/oj/current/judge
+ExecStart=/var/www/oj/current/judge/bin/waaa-judge worker /var/lib/waaa-oj /var/www/oj/current/judge/testlib
+Restart=on-failure
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

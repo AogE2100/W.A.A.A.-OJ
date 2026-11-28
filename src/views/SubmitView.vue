@@ -5,6 +5,7 @@ import { submissionLanguages } from "../../shared/problem.ts";
 import SourceFiles from "../components/SourceFiles.vue";
 import Form from "../components/ActionForm.vue";
 const props = defineProps<Pages["submit"]>();
+const contestQuery = computed(() => (props.p.contest ? "?contest=" + props.p.contest : ""));
 const groups = computed(() =>
 	[
 		{
@@ -24,11 +25,14 @@ async function submitAnswers(event: SubmitEvent) {
 	loading.value = true;
 	fileError.value = "";
 	try {
-		const response = await fetch("/api/p/" + props.p.id + "/answers/" + props.p.published, {
-			method: "POST",
-			headers: { "X-CSRF-Token": csrf?.value ?? "" },
-			body: new FormData(form),
-		});
+		const response = await fetch(
+			"/api/p/" + props.p.id + "/answers/" + props.p.published + contestQuery.value,
+			{
+				method: "POST",
+				headers: { "X-CSRF-Token": csrf?.value ?? "" },
+				body: new FormData(form),
+			},
+		);
 		if (!response.ok) throw new Error(await response.text());
 		location.assign("/jobs/" + (await response.json()).job);
 	} catch (e) {
@@ -60,19 +64,22 @@ async function loadSource(event: Event) {
 </script>
 <template>
 	<p class="crumb">
-		<a href="/">公共题库</a> /
-		<a :href="'/p/' + p.id + (lang ? '?lang=' + lang : '')">P{{ p.id }} · {{ title }}</a>
+		<a v-if="p.contest" :href="'/contests/' + p.contest">比赛</a><a v-else href="/">题库</a> /
+		<a :href="'/p/' + p.id + ('?lang=' + lang + (p.contest ? '&contest=' + p.contest : ''))"
+			>P{{ p.id }} · {{ title }}</a
+		>
 	</p>
 	<h1 class="section-bar">{{ answerCases ? "提交答案" : "提交代码" }}</h1>
 	<section class="sheet submission">
 		<h2>P{{ p.id }} · {{ title }}</h2>
-		<p class="meta">正式版本 v{{ p.published }}</p>
 		<form v-if="answerCases" @submit.prevent="submitAnswers">
 			<p>每个测试点提交同名 .out 文件，可多选或上传一个 ZIP。缺交的测试点按空文件交给 checker。</p>
 			<ul>
 				<li v-for="id in answerCases" :key="id">
-					<a :href="'/api/p/' + p.id + '/inputs/' + p.published + '/' + id">{{ id }}.in</a> →
-					{{ id }}.out
+					<a :href="'/api/p/' + p.id + '/inputs/' + p.published + '/' + id + contestQuery"
+						>{{ id }}.in</a
+					>
+					→ {{ id }}.out
 				</li>
 			</ul>
 			<label
@@ -81,7 +88,7 @@ async function loadSource(event: Event) {
 			<p v-if="fileError" role="alert">{{ fileError }}</p>
 			<button :disabled="loading">{{ loading ? "上传中" : "提交答案" }}</button>
 		</form>
-		<Form v-else :target="'/p/' + p.id" enctype="multipart/form-data">
+		<Form v-else :target="'/p/' + p.id + contestQuery" enctype="multipart/form-data">
 			<input type="hidden" name="version" :value="p.published" />
 			<label
 				>提交语言<select name="language">

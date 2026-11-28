@@ -203,6 +203,7 @@ void expire(Database& db, const fs::path& artifacts) {
 		clear.step();
 	}
 	db.exec(R"(DELETE FROM versions WHERE NOT EXISTS(SELECT 1 FROM problems WHERE published=versions.id)
+		AND NOT EXISTS(SELECT 1 FROM contest_problems WHERE version=versions.id)
 		AND NOT EXISTS(SELECT 1 FROM jobs WHERE version=versions.id))");
 	// Only this worker writes generated files. At this point no verification is in flight.
 	// Failed or interrupted verification can leave files before its snapshot was committed.

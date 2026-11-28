@@ -1,0 +1,298 @@
+import { standings, awaitingResults } from "./standings.ts";
+import { personalRating, memberAverage } from "./rating.ts";
+import { Router, type Response } from "express";
+import { all, one, run, reject, tx, verifiedVersion } from "./store.ts";
+import { externalViewer, logged, page } from "./pages.ts";
+import { captainTeams, problemNumbers, title, versionTitle } from "./teams-lists.ts";
+
+export const contests = Router();
+const eventFrom = "FROM contests c JOIN contest_settings s ON s.contest=c.id";
+function event(id: number) {
+	const row =
+		one(
+			`SELECT c.id,c.name,c.starts_at,s.ends_at,s.freeze_minutes,s.external_open,EXISTS(SELECT 1 FROM rated_contests WHERE contest=c.id) AS rated ${eventFrom} WHERE c.id=?`,
+			id,
+		) ?? reject("比赛不存在", 404);
+	return {
+		id,
+		name: String(row.name),
+		start: Number(row.starts_at),
+		end: Number(row.ends_at),
+		freeze: Number(row.freeze_minutes),
+		externalOpen: !!row.external_open,
+		rated: !!row.rated,
+	};
+}
+function visibleEvent(id: number, res: Response) {
+	const e = event(id);
+	if (externalViewer(res) && !e.externalOpen) reject("比赛不存在", 404);
+	return e;
+}
+export function accessValue(value: unknown) {
+	if (value !== "0" && value !== "1") reject("开放范围无效");
+	return Number(value);
+}
+export function problemAccessLocked(pid: number) {
+	return !!one(
+		`SELECT 1 FROM contest_problems cp JOIN contest_settings s ON s.contest=cp.contest
+		WHERE cp.problem=? AND s.external_open=1 AND s.ends_at>unixepoch()`,
+		pid,
+	);
+}
+const entryFor = (contest: number, user: number) =>
+	one(
+		"SELECT e.id,e.name FROM contest_roster r JOIN contest_entries e ON e.id=r.entry WHERE r.contest=? AND r.user=?",
+		contest,
+		user,
+	);
+export function contestAccess(contest: unknown, pid: number, res: Response, submission = false) {
+	if (contest === undefined) {
+		if (
+			externalViewer(res) &&
+			!one("SELECT 1 FROM problems WHERE id=? AND external_open=1 AND published IS NOT NULL", pid)
+		)
+			reject("没有这道题", 404);
+		return null;
+	}
+	const e = visibleEvent(Number(contest), res),
+		now = Math.floor(Date.now() / 1000);
+	const entry = entryFor(e.id, res.locals.g.user?.id ?? 0);
+	if (submission && (!entry || now < e.start || now >= e.end)) reject("仅已报名成员可在比赛期间提交", 403);
+	if (now < e.end && !res.locals.g.user?.admin && (now < e.start || !entry)) reject("赛题暂未开放", 403);
+	const cp =
+		one(
+			"SELECT cp.version,p.external_open FROM contest_problems cp JOIN problems p ON p.id=cp.problem WHERE contest=? AND problem=?",
+			e.id,
+			pid,
+		) ?? reject("没有这道赛题", 404);
+	if (now >= e.end && externalViewer(res) && !cp.external_open) reject("没有这道赛题", 404);
+	return {
+		archive: now >= e.end,
+		id: e.id,
+		version: Number(cp.version),
+		entry: Number(entry?.id ?? 0),
+		canSubmit: !!entry && now >= e.start && now < e.end,
+	};
+}
+export function releaseContestProblems() {
+	const due = "released=0 AND ends_at<=unixepoch()";
+	if (!one("SELECT 1 FROM contest_settings WHERE " + due + " LIMIT 1")) return;
+	tx(() => {
+		for (const e of all(
+			"SELECT contest,external_open FROM contest_settings WHERE " + due + " ORDER BY ends_at,contest",
+		)) {
+			run(
+				`UPDATE problems SET published=coalesce(problems.published,cp.version),
+				modified_at=CASE WHEN published IS NULL THEN unixepoch() ELSE modified_at END,
+				external_open=CASE WHEN ?=1 THEN 1 ELSE problems.external_open END
+				FROM contest_problems cp WHERE cp.contest=? AND cp.problem=problems.id`,
+				e.external_open,
+				e.contest,
+			);
+			run("UPDATE contest_settings SET released=1 WHERE contest=?", e.contest);
+		}
+	});
+}
+export function reserved(pid: number) {
+	return one(
+		`SELECT 1 FROM contest_problems cp JOIN contest_settings s ON s.contest=cp.contest WHERE cp.problem=? AND s.ends_at>unixepoch()`,
+		pid,
+	);
+}
+export function finishedContests(uid: number) {
+	return all(
+		`SELECT c.id,c.name,c.starts_at AS started,s.ends_at AS ratedAt,r.entry,rc.rating_after,rc.delta ${eventFrom} JOIN contest_roster r ON r.contest=c.id LEFT JOIN rating_changes rc ON rc.contest=c.id AND rc.user=r.user WHERE r.user=? AND s.ends_at<=unixepoch()`,
+		uid,
+	).map((c) => ({
+		id: c.id,
+		name: c.name,
+		started: Number(c.started),
+		ratedAt: Number(c.ratedAt),
+		rating: c.rating_after,
+		delta: c.delta,
+		place: awaitingResults(Number(c.id))
+			? null
+			: (standings(event(Number(c.id))).find((row) => row.entry === c.entry)?.place ?? null),
+	}));
+}
+contests.get("/contests", (_req, res) => {
+	page(res, "contests", {
+		admin: !!res.locals.g.user?.admin,
+		now: Math.floor(Date.now() / 1000),
+		items: all(
+			`SELECT c.id,c.name,c.starts_at AS start,s.ends_at AS end,s.external_open AS externalOpen,EXISTS(SELECT 1 FROM rated_contests WHERE contest=c.id) AS rated,
+		(SELECT count(*) FROM contest_entries e WHERE e.contest=c.id) AS entries ${eventFrom} WHERE ?=0 OR s.external_open=1 ORDER BY c.starts_at DESC`,
+			Number(externalViewer(res)),
+		),
+	});
+});
+contests.post("/contests", (req, res) => {
+	if (!res.locals.g.user?.admin) reject("只有管理员可以办比赛", 403);
+	const { name, starts, ends, freeze } = req.body;
+	const start = Number(starts),
+		end = Number(ends),
+		minutes = Number(freeze ?? 0);
+	if (
+		!Number.isSafeInteger(start) ||
+		!Number.isSafeInteger(end) ||
+		start <= Date.now() / 1000 ||
+		end <= start ||
+		!Number.isSafeInteger(minutes) ||
+		minutes < 0 ||
+		minutes * 60 > end - start
+	)
+		reject("请检查比赛时间和封榜时长");
+	const ids = problemNumbers(req.body.problems);
+	const id = tx(() => {
+		const cid = Number(
+			run("INSERT INTO contests(name,starts_at) VALUES(?,?)", title(name), start).lastInsertRowid,
+		);
+		run(
+			"INSERT INTO contest_settings(contest,ends_at,freeze_minutes,external_open) VALUES(?,?,?,?)",
+			cid,
+			end,
+			minutes,
+			accessValue(req.body.externalOpen),
+		);
+		const rated = req.body.rated ?? "0";
+		if (rated !== "0" && rated !== "1") reject("计分选项无效");
+		if (rated === "1") run("INSERT INTO rated_contests(contest) VALUES(?)", cid);
+		for (const [position, pid] of ids.entries()) {
+			const p =
+				one("SELECT id,rev,published FROM problems WHERE id=?", pid) ?? reject("题目不存在 P" + pid);
+			let version = p.published;
+			if (!version) {
+				if (reserved(pid)) reject("未公开题目已被其他比赛使用", 409);
+				version = verifiedVersion(pid, Number(p.rev), null);
+			}
+			run(
+				"INSERT INTO contest_problems(contest,problem,version,position) VALUES(?,?,?,?)",
+				cid,
+				pid,
+				version,
+				position,
+			);
+		}
+		return cid;
+	});
+	res.redirect(303, "/contests/" + id);
+});
+contests.post("/contests/:cid/register", (req, res) => {
+	const uid = logged(res);
+	tx(() => {
+		const e = visibleEvent(Number(req.params.cid), res);
+		if (Date.now() / 1000 >= e.start) reject("报名已截止", 409);
+		let members = [uid],
+			name = String(res.locals.g.user.name),
+			team: number | null = null;
+		if (req.body.team) {
+			team = Number(req.body.team);
+			const t =
+				one("SELECT name FROM teams WHERE id=? AND captain=? AND disbanded=0", team, uid) ??
+				reject("只有队长能代表队伍报名", 403);
+			name = String(t.name);
+			members = all("SELECT user FROM team_members WHERE team=? AND joined=1 ORDER BY user", team).map(
+				(m) => Number(m.user),
+			);
+			if (members.length < 1 || members.length > 3) reject("参赛队伍须有 1 至 3 人");
+			if (req.body.roster !== undefined && req.body.roster !== members.join(","))
+				reject("队员名单已变动，请刷新后重新确认", 409);
+		}
+		if (
+			!e.externalOpen &&
+			members.some((id) => one("SELECT 1 FROM users WHERE id=? AND external=1 AND admin IS NOT 1", id))
+		)
+			reject("内部比赛仅限内部成员报名", 403);
+		for (const member of members) if (entryFor(e.id, member)) reject("参赛成员已在本场比赛报名", 409);
+		const entry = run(
+			"INSERT INTO contest_entries(contest,team,name) VALUES(?,?,?)",
+			e.id,
+			team,
+			name,
+		).lastInsertRowid;
+		for (const member of members) run("INSERT INTO contest_roster VALUES(?,?,?)", e.id, entry, member);
+	});
+	res.redirect(303, "/contests/" + req.params.cid);
+});
+contests.get("/contests/:cid", (req, res) => {
+	const e = visibleEvent(Number(req.params.cid), res),
+		uid = res.locals.g.user?.id ?? 0;
+	const mine = entryFor(e.id, uid);
+	const now = Math.floor(Date.now() / 1000);
+	const phase = now < e.start ? "before" : now >= e.end ? "after" : "live";
+	const visible = phase === "after" || res.locals.g.user?.admin || (mine && phase === "live");
+	const frozen = phase === "live" && e.freeze > 0 && now >= e.end - e.freeze * 60;
+	const scores = e.rated
+		? all(
+				"SELECT r.entry,r.user,rc.unit_delta FROM contest_roster r LEFT JOIN rating_changes rc ON rc.user=r.user AND rc.contest=r.contest WHERE r.contest=?",
+				e.id,
+			)
+		: [];
+	const units = new Map<number, { members: number[]; delta: number | null }>();
+	for (const r of scores) {
+		const id = Number(r.entry);
+		const unit = units.get(id) ?? {
+			members: [],
+			delta: r.unit_delta == null ? null : Number(r.unit_delta),
+		};
+		unit.members.push(personalRating(Number(r.user), Math.min(now, e.start)));
+		units.set(id, unit);
+	}
+	page(res, "contest", {
+		event: e,
+		phase,
+		frozen,
+		awaitingResults: phase === "after" && awaitingResults(e.id),
+		problemCount:
+			phase === "before" && !visible
+				? 0
+				: Number(one("SELECT count(*) AS n FROM contest_problems WHERE contest=?", e.id)!.n),
+		mine: mine ?? null,
+		teams:
+			phase === "before" && !mine
+				? captainTeams(uid).map((team) => ({
+						...team,
+						members: all(
+							`SELECT u.id,u.name FROM team_members m JOIN users u ON u.id=m.user WHERE m.team=? AND m.joined=1 ORDER BY u.id`,
+							team.id,
+						),
+					}))
+				: [],
+		members: mine
+			? all(
+					"SELECT u.name FROM contest_roster r JOIN users u ON u.id=r.user WHERE r.entry=? ORDER BY u.id",
+					mine.id,
+				)
+			: [],
+		problems: visible
+			? all(
+					`SELECT cp.problem AS id,cp.position,${versionTitle} AS title FROM contest_problems cp JOIN versions v ON v.id=cp.version JOIN problems p ON p.id=cp.problem WHERE contest=? AND (?=0 OR p.external_open=1) ORDER BY position`,
+					e.id,
+					Number(phase === "after" && externalViewer(res)),
+				)
+			: [],
+		standings: standings(e, frozen ? e.end - e.freeze * 60 : e.end).map((row) => {
+			const unit = units.get(row.entry);
+			return {
+				entry: row.entry,
+				name: row.name,
+				place: row.place,
+				solved: row.solved,
+				penalty: row.penalty,
+				cells: row.cells,
+				rating: unit ? memberAverage(unit.members) : null,
+				delta: unit?.delta ?? null,
+			};
+		}),
+		ratingPending:
+			phase === "after" && !!one("SELECT 1 FROM rated_contests WHERE contest=? AND dirty=1", e.id),
+		jobs: mine
+			? all(
+					`SELECT j.id,j.problem,u.name,j.state,unixepoch(j.created)-? AS elapsedSeconds,json_extract(j.result,'$.verdict') AS verdict,json_extract(j.result,'$.failedCase') AS failedCase,json_extract(j.result,'$.scoring.score') AS score FROM contest_jobs cj JOIN jobs j ON j.id=cj.job JOIN users u ON u.id=j.user
+			WHERE cj.entry=? AND j.kind='submit' ORDER BY j.id DESC`,
+					e.start,
+					mine.id,
+				)
+			: [],
+	});
+});

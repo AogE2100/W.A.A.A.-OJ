@@ -56,9 +56,30 @@ class JudgeTests(unittest.TestCase):
 		}
 		report = self.execute(request)
 		self.assertEqual(report["verdict"], "WA", report)
+		self.assertNotIn("failedCase",report)
 		self.assertEqual([(p["id"], p["verdict"]) for p in report["cases"]],
 			[("a", "AC"), ("b", "WA"), ("c", "SKIPPED")])
 
+
+	def test_timeout_feedback_uses_case_id(self):
+		request = {
+			"mode": "batch", "language": "c", "time": 0.2, "memory": 64,
+			"source": self.write("s.c", '#include <stdio.h>\nint main(){if(getchar()==55){for(;;){}} puts("ok");}'),
+			"checker": str(TESTLIB / "checkers/lcmp.cpp"), "testlib": str(TESTLIB / "testlib.h"),
+			"cases": {key: {"input": self.write(key + ".in", key), "answer": self.write(key + ".ans", "ok")}
+				for key in ["2", "7", "8"]},
+		}
+		for enabled in [False, True]:
+			with self.subTest(enabled=enabled):
+				request["policy"] = self.write("policy.yaml",
+					"evaluation:\n    stop: first-failure\nfeedback:\n    showFailedCase: " + str(enabled).lower())
+				report = self.execute(request)
+				self.assertEqual(report["verdict"], "TLE")
+				if enabled:
+					self.assertEqual(report["failedCase"], "7")
+				else:
+					self.assertNotIn("failedCase", report)
+				(self.work / "results").rename(self.work / str(enabled))
 
 	def test_interactive(self):
 		interactor = '#include "testlib.h"\n#include <iostream>\nint main(int c,char**v){registerInteraction(c,v);std::cout<<inf.readInt()<<std::endl;tout<<ouf.readInt()<<std::endl;quitf(_ok,"done");}'
@@ -262,6 +283,17 @@ int main(int argc, char** argv) {
 		replay = subprocess.run([BINARY,saved/"request.json",self.work/"replay"],check=True,capture_output=True)
 		self.assertEqual(json.loads(replay.stdout)["verdict"],"OK")
 		db.close()
+
+	def test_contest_version_survives_cleanup(self):
+		with sqlite3.connect(self.work/"oj.sqlite") as db:
+			db.executescript((TESTLIB.parents[1]/"server/schema.sql").read_text())
+			db.execute("INSERT INTO problems(id,rev,draft) VALUES(1,1,'{}')")
+			db.execute("INSERT INTO versions(id,problem,rev,data) VALUES(1,1,1,'{}'),(2,1,2,'{}')")
+			db.execute("INSERT INTO contests(id,name,starts_at) VALUES(1,'test',0)")
+			db.execute("INSERT INTO contest_problems(contest,problem,version,position) VALUES(1,1,1,0)")
+			db.commit()
+			subprocess.run([BINARY,"worker-once",self.work,TESTLIB],check=True,timeout=60)
+			self.assertEqual(db.execute("SELECT id FROM versions").fetchall(), [(1,)])
 
 	def test_interruption_and_expiry(self):
 		db = sqlite3.connect(self.work/"oj.sqlite")

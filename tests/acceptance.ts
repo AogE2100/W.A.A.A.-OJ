@@ -90,12 +90,13 @@ try {
 	await admin.post("/account/login", { name: "admin", password: "test-admin" });
 	await admin.get("/admin");
 	async function register(b: Browser, name: string) {
-		await admin.post("/admin", { action: "invite" });
-		const code = (await admin.view("/admin", "admin")).invites[0].code;
+		const code = (await admin.view("/options", "options")).invite;
+		assert(code);
 		await b.get("/account/register");
 		await b.post("/account/register", { name, password: "test-user", invite: code });
 		await b.get("/");
-		await b.post("/account/register", { name: name + "2", password: "test-user", invite: code }, 400);
+		assert.equal((await b.view("/options", "options")).invite, undefined);
+		assert.equal((await admin.view("/options", "options")).invite, code);
 	}
 	await register(author, "author");
 	await register(player, "player");
@@ -215,10 +216,11 @@ try {
 		uid: String(one("SELECT id FROM users WHERE name='player'")!.id),
 	});
 	await player.get(studio, 403);
-	await admin.post("/admin", { action: "invite" });
-	const revoked = (await admin.view("/admin", "admin")).invites[0].code;
-	await admin.post("/admin", { action: "revoke", code: revoked });
-	await player.post("/account/register", { name: "invalid", password: "test-user", invite: revoked }, 400);
+	await player.post(
+		"/account/register",
+		{ name: "invalid", password: "test-user", invite: "invalid" },
+		400,
+	);
 	const version = String(JSON.parse(publicPage).data.p.published);
 	const submission = await player.post("/p/1", { version }, 303, { cpp: "main.cpp" });
 	const wa = await player.post("/p/1", { version, code: example("misses-zero.cpp") });
@@ -252,7 +254,9 @@ int main(int argc, char **argv) {
 	assert.notEqual(v2, version);
 	await player.post("/p/1", { version, code: example("main.cpp") }, 409);
 	assert.equal((await player.view(wa, "job")).j.version, Number(version));
-	assert.equal((await player.view(wa, "job")).r.verdict, "WA");
+	const hiddenFailure = (await player.view(wa, "job")).r;
+	assert.equal(hiddenFailure.verdict, "WA");
+	assert.equal(hiddenFailure.failedCase, undefined);
 	const newSubmission = await player.post("/p/1", { version: v2, code: example("misses-zero.cpp") });
 	assert.equal((await report(player, newSubmission)).verdict, "AC");
 	await author.get(submission, 403);
@@ -322,7 +326,13 @@ int main(int argc, char **argv) {
 	}
 	console.log("PASS 默认环境、五种主版本及三种可选版本实际编译运行");
 	await admin.post("/admin", { action: "grant", uid });
-	await draft("evaluation", { allow_python3: "on", policy: readFileSync("judge/presets/oi.yaml", "utf8") });
+	await draft("evaluation", {
+		allow_python3: "on",
+		policy: readFileSync("judge/presets/oi.yaml", "utf8").replace(
+			"showFailedCase: false",
+			"showFailedCase: true",
+		),
+	});
 	await draft("program", {
 		role: "interactor",
 		code: `#include "testlib.h"
@@ -362,6 +372,19 @@ int main(int c,char**v){registerTestlibCmd(c,v);long long x=ouf.readLong();if(x=
 		code: "input(); print(-1,flush=True)",
 	});
 	assert.equal((await report(player, scored)).scoring?.score, 50);
+	const wrong = await player.post("/p/1", {
+		version: v3,
+		language: "python3",
+		code: "input(); print(0,flush=True)",
+	});
+	const failure = await report(player, wrong);
+	assert.equal(failure.verdict, "WA");
+	assert.equal(failure.failedCase, "1");
+	assert.equal((await player.view("/history", "history")).jobs[0].failedCase, "1");
+	assert.equal((await player.view("/p/1", "problem")).recent?.[0].failedCase, "1");
+	const status = (await player.view("/", "index")).items.find((p) => p.id === 1)!;
+	assert.equal(status.personalStatus, "AC");
+	assert.equal(status.failedCase, null);
 	console.log("PASS 交互题独立验题、按题限制语言、Python 提交和 OI 部分分");
 	const named = new FormData();
 	named.set("version", v3);
@@ -393,6 +416,7 @@ int main(int c,char**v){registerTestlibCmd(c,v);long long x=ouf.readLong();if(x=
 	const v4 = String((await player.view("/p/1", "problem")).p.published);
 	const submitPage = await player.view("/p/1/submit", "submit");
 	assert.deepEqual(submitPage.answerCases, ["1", "2"]);
+	await admin.post("/p/1/access", { externalOpen: "1" });
 	const publicInput = await fetch(base + "/api/p/1/inputs/" + v4 + "/1");
 	assert.equal(await publicInput.text(), example("positive.in"));
 	await player.post("/p/1", { version: v4, code: "ignored" }, 400);

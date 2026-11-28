@@ -1,2 +1,4 @@
 evaluation:
     stop: first-failure
+feedback:
+    showFailedCase: false

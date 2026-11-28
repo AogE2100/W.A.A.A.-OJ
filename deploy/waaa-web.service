@@ -1,0 +1,20 @@
+[Unit]
+Description=W.A.A.A. OJ web
+After=network.target
+
+[Service]
+User=waaa
+Group=waaa
+WorkingDirectory=/var/www/oj/current/oj
+Environment=OJ_HOME=/var/lib/waaa-oj
+Environment=PORT=18080
+StateDirectory=waaa-oj
+StateDirectoryMode=0700
+ExecStartPre=/var/www/oj/current/oj/bin/node --input-type=module -e "await import('./server/store.ts')"
+ExecStart=/var/www/oj/current/oj/bin/node server/web.ts
+Restart=on-failure
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,370 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { request, type APIRequestContext } from "playwright";
+
+process.env.OJ_HOME = mkdtempSync(path.join(os.tmpdir(), "waaa-contests-"));
+const { app } = await import("../server/web.ts");
+const { db, one, run, all, passwordHash, blank } = await import("../server/store.ts");
+const server = app.listen(0, "127.0.0.1");
+await once(server, "listening");
+const addr = server.address();
+assert(addr && typeof addr === "object");
+const baseURL = "http://127.0.0.1:" + addr.port + "/api/";
+const sessions: APIRequestContext[] = [];
+// Use the real worker when running in the Linux judging environment.
+function finishJob(id: number, expected: string) {
+	if (process.env.OJ_JUDGE) {
+		execFileSync(
+			process.env.OJ_JUDGE,
+			["worker-once", process.env.OJ_HOME!, path.resolve("vendor/testlib")],
+			{ timeout: 90000 },
+		);
+		assert.equal(
+			one("SELECT json_extract(result,'$.verdict') AS verdict FROM jobs WHERE id=?", id)?.verdict,
+			expected,
+		);
+	} else run("UPDATE jobs SET state='done',result=? WHERE id=?", JSON.stringify({ verdict: expected }), id);
+}
+async function client(name?: string) {
+	const http = await request.newContext({ baseURL });
+	sessions.push(http);
+	const token = async () => (await (await http.get("home")).json()).token as string;
+	let csrf = await token();
+	async function post(url: string, form: Record<string, string | number>, status = 303) {
+		const r = await http.post(url, { form: { ...form, token: csrf }, maxRedirects: 0 });
+		assert.equal(r.status(), status, url + " " + (await r.text()));
+		return r.headers().location;
+	}
+	if (name) {
+		await post("account/login", { name, password: "test-1234" });
+		csrf = await token();
+	}
+	async function get(url: string, status = 200) {
+		const r = await http.get(url);
+		assert.equal(r.status(), status, url + " " + (await r.text()));
+		return status === 200 ? (await r.json()).data : undefined;
+	}
+	return { post, get, http, csrf };
+}
+try {
+	const hash = passwordHash("test-1234");
+	for (const [i, name] of ["admin", "author", "captain", "member", "solo"].entries())
+		run(
+			"INSERT INTO users(id,name,password,admin,author) VALUES(?,?,?,?,?)",
+			i + 1,
+			name,
+			hash,
+			Number(i === 0),
+			Number(i === 1),
+		);
+	for (const id of [1, 2, 3]) {
+		const draft = {
+			...blank(),
+			engine: "isolate-v1",
+			cases: { "1": { source: "upload", in: "5", out: "5" } },
+			zh: { title: "题目" + id, body: "测试题面" },
+			...(id === 3
+				? { submissionType: "answers", cases: { "1": { source: "upload", in: "5", out: "5" } } }
+				: {}),
+		};
+		const json = JSON.stringify(draft);
+		run("INSERT INTO problems(id,owner,rev,draft) VALUES(?,2,1,?)", id, json);
+		if (id === 1) {
+			run("INSERT INTO versions(id,problem,rev,data) VALUES(1,1,1,?)", json);
+			run("UPDATE problems SET published=1 WHERE id=1");
+		} else
+			run(
+				"INSERT INTO jobs(kind,problem,user,rev,payload,state,verified) VALUES('verify',?,2,1,?,'done',?)",
+				id,
+				json,
+				json,
+			);
+	}
+	const [admin, author, cap, member, solo, guest] = await Promise.all(
+		["admin", "author", "captain", "member", "solo", undefined].map(client),
+	);
+	const { invite, externalInvite } = await admin.get("options");
+	assert.ok(invite && externalInvite && invite !== externalInvite);
+	const register = async (name: string, code: string, external: number) => {
+		const session = await client();
+		await session.post("account/register", {
+			name,
+			password: "test-1234",
+			invite: code,
+			external: 1 - external,
+		});
+		assert.equal(one("SELECT external FROM users WHERE name=?", name)?.external, external);
+		return client(name);
+	};
+	const outsider = await register("外部用户", externalInvite, 1);
+	const insider = await register("内部用户", invite, 0);
+	assert.equal((await insider.get("")).total, 1);
+	assert.equal((await outsider.get("")).items.length, 0);
+	for (const route of ["lists", "history", "studio", "help", "admin"]) await outsider.get(route, 403);
+	await outsider.get("p/1", 404);
+	await outsider.get("p/1/submit", 404);
+	await outsider.post("p/1", { code: "int main(){}" }, 404);
+	assert.deepEqual(await outsider.get("options"), {});
+	assert.deepEqual((await outsider.get("profile")).problems, []);
+	await cap.post("teams", { action: "create", name: "Alpha" });
+	await solo.post("teams", { action: "create", name: "Beta" });
+	for (const [owner, team] of [
+		[cap, 1],
+		[solo, 2],
+	] as const) {
+		await owner.post("teams", { action: "invite", team, name: "member" });
+		await member.post("teams", { action: "accept", team });
+	}
+	assert.equal((await member.get("teams")).teams.length, 2);
+	const form = { title: "练习", problems: "P1" };
+	await cap.post("lists", form, 403);
+	await author.post("lists", form);
+	await cap.post("lists", { ...form, team: 1 });
+	await member.post("lists", { ...form, team: 1 }, 403);
+	assert.equal((await guest.get("lists")).items.length, 1);
+	await member.get("lists/2");
+	await guest.get("lists/2", 404);
+	await solo.get("lists/2", 404);
+	await cap.post("lists/2", { ...form, rev: 1 });
+	await cap.post("lists/2", { ...form, rev: 1 }, 409);
+	const now = Math.floor(Date.now() / 1000);
+	const contest = { name: "校赛", starts: now + 3600, ends: now + 14400, freeze: 5, problems: "1 2 3" };
+	await author.post("contests", contest, 403);
+	await admin.post("contests", contest, 400);
+	await admin.post("contests", { ...contest, externalOpen: "other" }, 400);
+	await admin.post("contests", { ...contest, externalOpen: "1", rated: "1" });
+	await admin.post("contests", { ...contest, name: "内部训练", problems: "1", externalOpen: "0" });
+	await outsider.get("contests/2", 404);
+	await guest.get("contests/2", 404);
+	assert.equal((await outsider.get("contests")).items.length, 1);
+	await outsider.post("contests/2/register", {}, 404);
+	const mixedTeamUrl = await insider.post("teams", { action: "create", name: "混合队" });
+	assert.match(mixedTeamUrl, /^\/teams\/\d+$/);
+	const mixedTeam = Number(one("SELECT id FROM teams WHERE name='混合队'")!.id);
+	await insider.post("teams", { action: "invite", team: mixedTeam, name: "外部用户" });
+	await outsider.post("teams", { action: "accept", team: mixedTeam });
+	await insider.post("contests/2/register", { team: mixedTeam }, 403);
+	const outsideTeamUrl = await outsider.post("teams", { action: "create", name: "外部参赛队" });
+	const outsideTeam = Number(outsideTeamUrl.split("/").at(-1));
+	await outsider.post("lists", { ...form, team: outsideTeam }, 403);
+	await outsider.post("lists", form, 403);
+	await admin.post("contests/1/access", { externalOpen: "0" }, 404);
+	await admin.post("contests/2/access", { externalOpen: "1" }, 404);
+	assert.equal((await admin.get("contests/1")).event.externalOpen, true);
+	assert.equal((await admin.get("contests/2")).event.externalOpen, false);
+	await admin.post("p/1/access", { externalOpen: "1" }, 409);
+	assert.equal((await guest.get("contests/1")).problems.length, 0);
+	await member.post("contests/1/register", { team: 1 }, 403);
+	assert.deepEqual(
+		(await cap.get("contests/1")).teams[0].members.map((m: { id: number }) => m.id),
+		[3, 4],
+	);
+	await cap.post("contests/1/register", { team: 1, roster: "3" }, 409);
+	await cap.post("contests/1/register", { team: 1, roster: "3,4" });
+	await member.post("contests/1/register", {}, 409);
+	await solo.post("contests/1/register", { team: 2 }, 409);
+	await solo.post("contests/1/register", {});
+	assert.equal(one("SELECT count(*) AS n FROM contest_entries")!.n, 2);
+	await outsider.post("contests/1/register", {});
+	await outsider.get("p/1?contest=1", 403);
+	await outsider.get("teams");
+	await member.post("teams", { action: "leave", team: 1 });
+	await member.get("lists/2", 404);
+	assert.equal((await member.get("contests/1")).members.length, 2);
+	await member.get("p/2?contest=1", 403);
+	await guest.get("p/2", 404);
+	assert.equal((await guest.get("")).items.length, 0);
+	run("UPDATE contests SET starts_at=? WHERE id=1", now - 3600);
+	run("UPDATE contest_settings SET ends_at=? WHERE contest=1", now + 120);
+	const problem = (await member.get("p/2?contest=1")).p;
+	await guest.get("p/2?contest=1", 403);
+	const submit = (await member.get("p/2/submit?contest=1")).p;
+	assert.equal(submit.published, problem.published);
+	const jobUrl = await member.post("p/2?contest=1", {
+		version: problem.published,
+		language: "c",
+		code: '#include <stdio.h>\nint main(){puts("5");}',
+	});
+	const jobId = Number(jobUrl.split("/").at(-1));
+	await cap.get("jobs/" + jobId);
+	await solo.get("jobs/" + jobId, 403);
+	const start = now - 3600;
+	const older = (minute: number, verdict: string) => {
+		const id = run(
+			"INSERT INTO jobs(kind,problem,user,rev,version,payload,state,result,created) VALUES('submit',2,4,1,?,'null','done',?,datetime(?,'unixepoch'))",
+			problem.published,
+			JSON.stringify({ verdict }),
+			start + minute * 60,
+		).lastInsertRowid;
+		run("INSERT INTO contest_jobs VALUES(?,1)", id);
+	};
+	older(5, "WA");
+	older(6, "CE");
+	older(7, "JE");
+	finishJob(jobId, "AC");
+	let c = await member.get("contests/1");
+	assert.equal(c.frozen, true);
+	assert.equal(c.standings[0].solved, 0);
+	assert.equal(c.jobs.length, 4);
+	assert.equal(c.jobs[0].elapsedSeconds, 7 * 60);
+	await outsider.get("p/1/submit?contest=1");
+	await outsider.get("p/1?contest=999", 404);
+	await outsider.get("jobs/" + jobId, 403);
+	const answers = (await member.get("p/3/submit?contest=1")).p;
+	assert.equal((await member.http.get("p/3/inputs/" + answers.published + "/1?contest=1")).status(), 200);
+	const upload = await member.http.post("p/3/answers/" + answers.published + "?contest=1", {
+		headers: { "X-CSRF-Token": member.csrf },
+		multipart: { answers: { name: "1.out", mimeType: "text/plain", buffer: Buffer.from("5") } },
+	});
+	assert.equal(upload.status(), 201, await upload.text());
+	assert.equal(all("SELECT * FROM contest_jobs").length, 5);
+	const externalJob = await outsider.post("p/2?contest=1", {
+		version: problem.published,
+		language: "c",
+		code: "int main(){}",
+	});
+	assert.equal((await outsider.get(externalJob.slice(1))).j.contest, 1);
+	await outsider.get("p/3/inputs/" + answers.published + "/1", 404);
+	assert.equal((await outsider.http.get("p/3/inputs/" + answers.published + "/1?contest=1")).status(), 200);
+	run(
+		"UPDATE jobs SET state='done',result=? WHERE id=?",
+		JSON.stringify({ verdict: "WA" }),
+		Number(externalJob.split("/").at(-1)),
+	);
+	run(
+		"UPDATE jobs SET created=datetime(?,'unixepoch') WHERE id=?",
+		start + 50 * 60,
+		Number(externalJob.split("/").at(-1)),
+	);
+	run("UPDATE contest_settings SET ends_at=? WHERE contest=1", now - 150);
+	run("UPDATE jobs SET created=datetime(?,'unixepoch') WHERE id=?", start + 55 * 60, jobId);
+	const answerJob = Number((await upload.json()).job);
+	run("UPDATE jobs SET created=datetime(?,'unixepoch') WHERE id=?", start + 57 * 60, answerJob);
+	c = await guest.get("contests/1");
+	assert.equal(c.awaitingResults, true);
+	assert.equal((await member.get("profile")).contests[0].place, null);
+	finishJob(answerJob, "AC");
+	c = await guest.get("contests/1");
+	assert.equal(c.awaitingResults, false);
+	assert.equal(c.phase, "after");
+	assert.equal(c.standings[0].solved, 2);
+	assert.equal(c.standings[0].penalty, 132);
+	assert.equal(c.problems.length, 3);
+	assert.equal((await guest.get("")).items.length, 3);
+	await guest.get("p/2");
+	await member.post("p/2?contest=1", { version: problem.published, code: "int main(){}" }, 403);
+	assert.equal((await cap.get("profile")).contests[0].place, 1);
+	assert.equal((await member.get("profile")).contests[0].rating, 1520);
+	assert.equal((await cap.get("profile")).rating, 1512);
+	assert.equal((await outsider.get("profile")).rating, 1484);
+	assert.equal((await solo.get("profile")).contests[0].rating, null);
+	assert.equal(c.standings[0].rating, 1500);
+	assert.equal(c.standings[0].delta, 16);
+	await outsider.get("p/2");
+	const practice = await outsider.post("p/2", {
+		version: problem.published,
+		language: "c",
+		code: "int main(){}",
+	});
+	assert.equal((await outsider.get(practice.slice(1))).j.contest, undefined);
+	for (const actor of [author, outsider, guest]) await actor.post("p/2/access", { externalOpen: "0" }, 403);
+	await admin.post("p/2/access", { externalOpen: "0" });
+	assert.equal((await outsider.get("")).total, 2);
+	await outsider.get("p/2?contest=1", 404);
+	await outsider.get("p/2", 404);
+	await guest.get("p/2", 404);
+	assert.deepEqual(
+		(await outsider.get("contests/1")).problems.map((p: { id: number }) => p.id),
+		[1, 3],
+	);
+	await insider.get("p/2");
+	await admin.post("p/2/access", { externalOpen: "1" });
+	assert.equal((await outsider.get("")).total, 3);
+	await outsider.get("p/2");
+	// The second lineup is identical to the first one despite using a brand new team.
+	await cap.post("teams", { action: "create", name: "重组" });
+	const remake = Number(one("SELECT id FROM teams WHERE name='重组'")!.id);
+	await cap.post("teams", { action: "invite", team: remake, name: "member" });
+	await member.post("teams", { action: "accept", team: remake });
+	assert.equal((await cap.get("teams")).teams.find((t: { id: number }) => t.id === remake).rating, 1516);
+	await admin.post("contests", {
+		...contest,
+		name: "重组后比赛",
+		problems: "1",
+		externalOpen: "1",
+		rated: "1",
+	});
+	await cap.post("contests/3/register", { team: remake });
+	await outsider.post("contests/3/register", {});
+	const teams = all("SELECT id FROM contest_entries WHERE contest=3 ORDER BY id");
+	run("UPDATE contests SET starts_at=? WHERE id=3", now - 140);
+	run("UPDATE contest_settings SET ends_at=? WHERE contest=3", now - 10);
+	for (const [index, user] of [
+		3,
+		Number(one("SELECT id FROM users WHERE name='外部用户'")!.id),
+	].entries()) {
+		const j = run(
+			"INSERT INTO jobs(kind,problem,user,rev,version,payload,state,result,created) VALUES('submit',1,?,1,1,'null','done',?,datetime(?,'unixepoch'))",
+			user,
+			JSON.stringify({ verdict: "AC" }),
+			now - 80,
+		);
+		run("INSERT INTO contest_jobs VALUES(?,?)", j.lastInsertRowid, teams[index].id);
+	}
+	const tied = await cap.get("contests/3");
+	assert.equal(tied.standings[0].place, 1);
+	assert.equal(tied.standings[1].place, 1);
+	const unit = tied.standings.find((r: { name: string }) => r.name === "重组");
+	assert.equal(unit.rating, 1516);
+	assert.ok(unit.delta < 0);
+	assert.equal((await cap.get("profile")).rating, 1512 + unit.delta);
+	assert.equal((await member.get("profile")).rating, 1520 + unit.delta);
+	// A teammate's later AC on the same problem must not earn a second contribution.
+	const rivalJob = one("SELECT job FROM contest_jobs WHERE entry=?", teams[1].id)!.job;
+	const repeat = run(
+		"INSERT INTO jobs(kind,problem,user,rev,version,payload,state,result,created) VALUES('submit',1,4,1,1,'null','done',?,datetime(?,'unixepoch'))",
+		JSON.stringify({ verdict: "AC" }),
+		now - 70,
+	);
+	run("INSERT INTO contest_jobs VALUES(?,?)", repeat.lastInsertRowid, teams[0].id);
+	run("UPDATE jobs SET result=? WHERE id=?", JSON.stringify({ verdict: "WA" }), rivalJob);
+	const win = (await cap.get("contests/3")).standings[0].delta;
+	assert.ok(win > 0);
+	assert.equal((await cap.get("profile")).rating, 1512 + 1.25 * win);
+	assert.equal((await member.get("profile")).rating, 1520 + 0.75 * win);
+	run("UPDATE jobs SET result=? WHERE id=?", JSON.stringify({ verdict: "AC" }), rivalJob);
+	// Revising the first contest to zero solves revokes its changes and replays the later tie.
+	for (const id of [jobId, answerJob])
+		run("UPDATE jobs SET result=? WHERE id=?", JSON.stringify({ verdict: "WA" }), id);
+	for (const session of [cap, member, outsider]) assert.equal((await session.get("profile")).rating, 1500);
+	assert.equal((await cap.get("contests/3")).standings[0].delta, 0);
+	assert.equal((await cap.get("profile")).contests.find((e: { id: number }) => e.id === 1).rating, null);
+	assert.equal((await cap.get("teams")).teams.find((t: { id: number }) => t.id === remake).rating, 1500);
+	const detail = await cap.get("teams/" + remake);
+	assert.equal(detail.team.members[0].id, 3);
+	assert.equal(detail.history.at(-1).rating, 1500);
+	await outsider.get("teams/" + remake, 404);
+	await outsider.get("teams/" + mixedTeam);
+	await member.post("teams/" + remake, { action: "disband" }, 403);
+	await cap.post("teams/" + remake, { action: "invite", name: "solo" });
+	await solo.get("teams/" + remake);
+	assert.equal(await cap.post("teams/" + remake, { action: "disband" }), "/teams");
+	await cap.get("teams/" + remake, 404);
+	await solo.post("teams/" + remake, { action: "accept" }, 404);
+	await cap.post("lists", { title: "已解散队伍", problems: "1", team: remake }, 403);
+	assert.ok(!(await cap.get("teams")).teams.some((t: { id: number }) => t.id === remake));
+	assert.equal((await cap.get("contests/3")).members.length, 2);
+	assert.equal((await cap.get("profile")).rating, 1500);
+	console.log("PASS 平均 Rating、个人与队伍同榜、首 AC 分配、重组队伍、并列与跨场重评");
+	console.log("队伍、报名互斥、私有题单、比赛提交流程、封榜与赛后发布通过");
+} finally {
+	for (const session of sessions) await session.dispose();
+	server.closeAllConnections();
+	await new Promise<void>((resolve) => server.close(() => resolve()));
+	db.close();
+	rmSync(process.env.OJ_HOME, { recursive: true, force: true });
+}

@@ -526,6 +526,15 @@ Json judge(const Json& request, const fs::path& root) {
 		if (result["scoring"]["score"] == result["scoring"]["maximum"])
 			verdict = "AC";
 	}
+	if (policy.show_failed_case && (verdict == "WA" || verdict == "PE" || verdict == "TLE" ||
+								   verdict == "MLE" || verdict == "OLE" || verdict == "RE")) {
+		for (const auto& row : result.at("cases")) {
+			if (row.at("verdict") == verdict) {
+				result["failedCase"] = row.at("id");
+				break;
+			}
+		}
+	}
 	result["verdict"] = verdict;
 	return result;
 }

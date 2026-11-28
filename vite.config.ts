@@ -10,7 +10,6 @@ export default defineConfig({
 		fs: {
 			allow: [
 				root + "index.html",
-				root + "docs",
 				root + "src",
 				root + "shared/sample.ts",
 				root + "shared/problem.ts",

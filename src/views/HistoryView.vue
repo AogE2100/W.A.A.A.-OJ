@@ -1,14 +1,14 @@
 <script setup lang="ts">
+import { verdictClass, verdictLabel } from "../verdict.ts";
+import { submissionClock, submissionDate } from "../submission-time.ts";
 import { computed } from "vue";
 import type { Pages } from "../types/page.ts";
 
 const props = defineProps<Pages["history"]>();
-const date = new Intl.DateTimeFormat("zh-CN", { dateStyle: "long" });
-const clock = new Intl.DateTimeFormat("zh-CN", { timeStyle: "medium", hourCycle: "h23" });
 const days = computed(() => {
 	const groups = new Map<string, Pages["history"]["jobs"]>();
 	for (const job of props.jobs) {
-		const label = job.created ? date.format(new Date(job.created)) : "日期未知";
+		const label = job.created ? submissionDate.format(new Date(job.created)) : "日期未知";
 		const rows = groups.get(label);
 		if (rows) rows.push(job);
 		else groups.set(label, [job]);
@@ -30,18 +30,17 @@ const states: Record<string, string> = { queued: "排队中", running: "评测�
 				<ul>
 					<li v-for="job in rows" :key="job.id">
 						<time v-if="job.created" :datetime="job.created">{{
-							clock.format(new Date(job.created))
+							submissionClock.format(new Date(job.created))
 						}}</time>
 						<span v-else>—</span>
 						<div class="subject">
-							<a :href="'/p/' + job.problem">{{ job.title || "P" + job.problem }}</a>
+							<a :href="'/p/' + job.problem + (job.contest ? '?contest=' + job.contest : '')">{{
+								job.title || "P" + job.problem
+							}}</a>
 							<small v-if="job.title">P{{ job.problem }}</small>
 						</div>
-						<span
-							class="status"
-							:class="{ good: job.verdict === 'AC', bad: job.verdict && job.verdict !== 'AC' }"
-						>
-							{{ job.verdict || states[job.state] || job.state }}
+						<span class="status" :class="verdictClass(job.verdict, job.score)">
+							{{ verdictLabel(job.verdict, job.failedCase) || states[job.state] || job.state }}
 						</span>
 						<a
 							class="detail"

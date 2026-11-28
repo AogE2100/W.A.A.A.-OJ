@@ -82,7 +82,9 @@ export type Point = {
 	args?: string[];
 	seed?: string;
 };
+export const difficulties = ["入门", "简单", "中等", "困难", "挑战"] as const;
 export interface Draft {
+	difficulty?: (typeof difficulties)[number];
 	default: "zh" | "en";
 	zh: Record<string, string>;
 	en: Record<string, string>;

@@ -1,10 +1,14 @@
 <script setup lang="ts">
+import { verdictClass, verdictLabel } from "../verdict.ts";
+import { submissionClock, submissionDate } from "../submission-time.ts";
 import { computed } from "vue";
+import Form from "../components/ActionForm.vue";
 import StatementSamples from "../components/StatementSamples.vue";
 import type { Pages } from "../types/page.ts";
 const props = defineProps<Pages["problem"] & { logged: boolean }>();
 const english = computed(() => props.lang === "en");
-const submitUrl = computed(() => `/p/${props.p.id}/submit?version=${props.p.published}&lang=${props.lang}`);
+const eventQuery = computed(() => (props.p.contest ? "&contest=" + props.p.contest : ""));
+const submitUrl = computed(() => `/p/${props.p.id}/submit?lang=${props.lang}${eventQuery.value}`);
 function paragraphs(text: string) {
 	return text.split(/\r?\n[ \t]*\r?\n/);
 }
@@ -12,16 +16,20 @@ function paragraphs(text: string) {
 <template>
 	<div class="statement-tools">
 		<p class="crumb">
-			<a :href="preview ? '/studio' : '/'">{{ preview ? "出题" : "公共题库" }}</a> / P{{ p.id }} ·
-			{{ preview ? "草稿预览" : "正式版本 v" + p.published }}
+			<a v-if="p.contest" :href="'/contests/' + p.contest">比赛</a
+			><a v-else :href="preview ? '/studio' : '/'">{{ preview ? "出题" : "题库" }}</a> / P{{ p.id }}
+			<template v-if="preview"> · 草稿预览</template>
 		</p>
 		<div class="switches">
-			<a href="?lang=zh">中文</a><a href="?lang=en">English</a>
+			<a :href="'?lang=zh' + eventQuery">中文</a><a :href="'?lang=en' + eventQuery">English</a>
 			<a v-if="preview" :href="'/studio/' + p.id">返回工作台</a>
-			<a v-else-if="logged" :href="submitUrl">{{ d.answerCases ? "提交答案" : "提交代码" }}</a>
+			<a v-else-if="p.archive" :href="'/p/' + p.id">前往题库练习</a>
+			<a v-else-if="logged && p.canSubmit !== false" :href="submitUrl">{{
+				d.answerCases ? "提交答案" : "提交代码"
+			}}</a>
 		</div>
 	</div>
-	<div class="problem-layout" :class="{ 'preview-layout': preview }">
+	<div class="problem-layout" :class="{ 'preview-layout': preview || p.contest }">
 		<article class="statement" :lang="lang">
 			<header class="statement-header">
 				<h1>{{ t.title }}</h1>
@@ -43,7 +51,17 @@ function paragraphs(text: string) {
 				<ul>
 					<li v-for="id in d.answerCases" :key="id">
 						<span v-if="preview">{{ id }}.in</span
-						><a v-else :href="'/api/p/' + p.id + '/inputs/' + p.published + '/' + id"
+						><a
+							v-else
+							:href="
+								'/api/p/' +
+								p.id +
+								'/inputs/' +
+								p.published +
+								'/' +
+								id +
+								(p.contest ? '?contest=' + p.contest : '')
+							"
 							>{{ id }}.in</a
 						>
 						→ {{ id }}.out
@@ -72,7 +90,7 @@ function paragraphs(text: string) {
 				<p v-for="(line, i) in paragraphs(t.attachments)" :key="i">{{ line }}</p>
 			</section>
 		</article>
-		<aside v-if="!preview" class="problem-aside">
+		<aside v-if="!preview && !p.contest" class="problem-aside">
 			<section v-if="info" class="sheet">
 				<h2>题目信息</h2>
 				<dl class="problem-facts">
@@ -116,16 +134,45 @@ function paragraphs(text: string) {
 					<li v-for="j in recent" :key="j.id">
 						<div>
 							<a :href="'/jobs/' + j.id">#{{ j.id }}</a
-							><small class="meta">{{ j.created }} UTC</small>
+							><small class="meta"
+								><time v-if="j.created" :datetime="j.created"
+									>{{ submissionDate.format(new Date(j.created)) }}
+									{{ submissionClock.format(new Date(j.created)) }}</time
+								><template v-else>日期未知</template></small
+							>
 						</div>
-						<span
-							class="status"
-							:class="{ good: j.verdict === 'AC', bad: j.verdict && j.verdict !== 'AC' }"
-							>{{ j.verdict || (j.state === "queued" ? "排队中" : "评测中") }}</span
-						>
+						<span class="status" :class="verdictClass(j.verdict, j.score)">{{
+							verdictLabel(j.verdict, j.failedCase) ||
+							(j.state === "queued" ? "排队中" : "评测中")
+						}}</span>
 					</li>
 				</ul>
+			</section>
+			<section v-if="info?.externalOpen !== undefined" class="sheet">
+				<h2 id="problem-access-heading">题目开放范围</h2>
+				<p v-if="info.accessLocked">赛题开放范围由对外比赛统一决定，赛后可调整。</p>
+				<Form v-else :target="'/p/' + p.id + '/access'" inline-feedback class="problem-access-form">
+					<select
+						aria-labelledby="problem-access-heading"
+						name="externalOpen"
+						:value="info.externalOpen ? '1' : '0'"
+					>
+						<option value="0">仅内部成员</option>
+						<option value="1">对外开放</option>
+					</select>
+					<button>保存范围</button>
+				</Form>
 			</section>
 		</aside>
 	</div>
 </template>
+
+<style scoped>
+.problem-access-form {
+	display: grid;
+	gap: 12px;
+}
+.problem-access-form button {
+	justify-self: start;
+}
+</style>

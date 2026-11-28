@@ -1,0 +1,39 @@
+<article class="judge-guide">
+	<h1 class="section-bar">本地主题</h1>
+	<p>
+		在「选项」中导入
+		ZIP，可先预览，再应用或取消。已保存的主题可随时切换，选择「孤星（默认）」即可恢复。主题由这个浏览器内使用本站的人共用，清理站点数据后会移除。
+	</p>
+	<p>
+		<a href="/themes/example.zip" download>下载「港湾」示例主题</a>，解压后编辑根目录的
+		<code>theme.json</code> 和 <code>icons/</code> 下的 PNG，再将它们直接压成 ZIP。
+	</p>
+	<h2>颜色</h2>
+	<p>
+		<code>version</code> 填 1，<code>name</code> 填主题名。<code>light</code> 和
+		<code>dark</code> 分别对应浅色和深色模式。省略的颜色沿用默认值，填写的值使用六位十六进制颜色。
+	</p>
+	<pre>
+{
+	"version": 1,
+	"name": "海蓝",
+	"light": { "band": "#183849", "on-band": "#ffffff" },
+	"dark": { "band": "#0c2634", "on-band": "#f5f8fa" }
+}</pre>
+	<p>
+		背景可用 <code>canvas</code>、<code>paper</code>、<code>surface</code>，正文可用
+		<code>ink</code>、<code>muted</code>。标题和导航使用 <code>band</code>、<code>on-band</code>。边框使用
+		<code>line</code>、<code>control-border</code>。强调色可用
+		<code>mint</code>、<code>amber</code>、<code>brick</code>、<code>signal</code>、<code
+			>control-accent</code
+		>
+		和 <code>on-accent</code>。
+	</p>
+	<h2>侧栏图标</h2>
+	<p>
+		在 <code>icons/</code> 中按入口命名 PNG：主页 home、比赛 contest、题库 library、题单 list、提交
+		submit、出题 author、队伍 teams、帮助 help、选项 options。例如
+		<code>icons/home.png</code> 会替换主页图标。图标等比缩放到原有位置，省略的图标沿用默认样式。
+	</p>
+	<p>ZIP 和解压后的文件总量均限 512 KiB，配置限 8 KiB。每张 PNG 最大 256 × 256 像素、64 KiB。</p>
+</article>

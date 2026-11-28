@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { verdictClass, verdictLabel } from "../verdict.ts";
 import type { Pages } from "../types/page.ts";
 
 const props = defineProps<Pages["index"] & { logged: boolean }>();
@@ -56,7 +57,7 @@ function link(changes: Record<string, string>) {
 					<th>题号</th>
 					<th>题目名称</th>
 					<th v-if="logged">我的状态</th>
-					<th title="各正式版本的 AC 次数 / 已完成的有效提交数，排除系统错误与出题试评">通过率</th>
+					<th title="AC 次数 / 已完成的有效提交数，排除系统错误与出题试评">通过率</th>
 				</tr>
 			</thead>
 			<tbody>
@@ -75,11 +76,8 @@ function link(changes: Record<string, string>) {
 							v-if="item.personalStatus"
 							lang="en"
 							class="status"
-							:class="{
-								good: item.solved,
-								bad: !item.solved && !['Queued', 'Running'].includes(item.personalStatus),
-							}"
-							>{{ item.personalStatus }}</span
+							:class="verdictClass(item.personalStatus, item.score)"
+							>{{ verdictLabel(item.personalStatus, item.failedCase) }}</span
 						>
 						<span v-else class="muted" aria-label="尚未提交">—</span>
 					</td>
