@@ -611,18 +611,32 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, boo
 	auto report = [&](bool passed) -> Json { return {{"passed", passed}, {"rows", rows}}; };
 	const auto& programs = draft.at("programs");
 	const auto trial_point = trial ? draft.at("trialPoint").get<std::string>() : "";
-	const auto& localized = draft.at(draft.at("default").get<std::string>());
+	const auto language = draft.at("default").get<std::string>();
+	const auto& localized = draft.at(language);
 	const bool answers = draft.value("submissionType", "source") == "answers";
 	bool has_wrong = std::any_of(programs.begin(), programs.end(), [](const Json& p) {
 		return std::set<std::string>{"WA", "RE", "TLE", "PE", "POINTS"}.count(
 				   p.at("role").get<std::string>()) != 0;
 	});
-	if ((!trial && (localized.value("title", "").empty() || localized.value("body", "").empty())) ||
-		draft.at("cases").empty() || !programs.contains("validator") ||
-		(!answers && (!programs.contains("main") || (!trial && !has_wrong)))) {
-		row("配置", "—", "可验题", answers ? "缺少题面、数据或输入校验器" : "缺少题面、数据、主标程、校验器或预期错误解");
-		return report(false);
+	if (!trial) {
+		const std::string section = language == "en" ? "题面 → English（默认语言）" : "题面 → 中文（默认语言）";
+		if (localized.value("title", "").empty())
+			row("题面", "—", "标题", "未填写", "在「" + section + "」填写标题。");
+		if (localized.value("body", "").empty())
+			row("题面", "—", "题目描述", "未填写", "在「" + section + "」填写题目描述。");
 	}
+	if (draft.at("cases").empty())
+		row("测试数据", "—", "至少一个评测测试点", "缺少评测测试点",
+			"在「测试数据 → 评测测试点」添加数据。公共样例不计入评测测试点。");
+	if (!programs.contains("validator"))
+		row("出题程序", "—", "输入校验器", "缺少输入校验器", "在「出题程序」添加程序，用途选「输入校验器」。");
+	if (!answers && !programs.contains("main"))
+		row("出题程序", "—", "主标程", "缺少主标程", "在「出题程序」添加程序，用途选「主标程」。");
+	if (!answers && !trial && !has_wrong)
+		row("出题程序", "—", "至少一份预期失败或部分分的参考解", "缺少对应参考解",
+			"在「出题程序」添加参考解，例如用途选「预期错误解」（WA）。也可使用预期 RE、TLE、PE 或 POINTS 的解。");
+	if (!rows.empty())
+		return report(false);
 	auto checker = build(author_language("cpp"), checker_source(draft, root, vendor), root / "checker-build",
 						 vendor / "testlib.h");
 	if (checker.build.status != "OK") {

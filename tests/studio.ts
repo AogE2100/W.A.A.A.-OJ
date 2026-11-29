@@ -18,7 +18,8 @@ assert(address && typeof address !== "string");
 const base = "http://127.0.0.1:" + address.port;
 const browser = await chromium.launch();
 try {
-	const page = await browser.newPage();
+	const context = await browser.newContext();
+	const page = await context.newPage();
 	page.setDefaultTimeout(6000);
 	const draft = () => one("SELECT draft,rev,published FROM problems WHERE id=1")!;
 	const contents = () => JSON.parse(String(draft().draft)) as Draft;
@@ -183,6 +184,7 @@ try {
 	await page.getByLabel("公共样例输出").fill("9");
 	await page.getByRole("button", { name: "编辑", exact: true }).click();
 	await page.getByLabel("公共样例输出").fill("four");
+	await page.getByRole("button", { name: "保存样例", exact: true }).click();
 	await section("检查器");
 	await page.getByRole("combobox", { name: "答案检查方式" }).click();
 	await page.getByRole("option", { name: "YES / NO（忽略大小写）" }).click();
@@ -263,12 +265,36 @@ try {
 		.getByRole("row")
 		.filter({ has: page.getByRole("cell", { name: "7", exact: true }) });
 	await localRow.getByRole("button", { name: "测试" }).click();
-	await page.getByRole("link", { name: "查看本次测试报告" }).waitFor();
-	const trial = one("SELECT payload,verified FROM jobs WHERE kind='trial' ORDER BY id DESC")!;
+	await page.getByRole("link", { name: "查看最近测试报告" }).waitFor();
+	const trial = one("SELECT id,payload,verified FROM jobs WHERE kind='trial' ORDER BY id DESC")!;
 	assert.equal(JSON.parse(String(trial.payload)).trialPoint, "7");
 	assert.equal(trial.verified, null);
 	assert.equal(draft().rev, 2);
 	assert.equal(contents().cases["7"], undefined);
+	// Reenter from a separate page so the open editor keeps its uncommitted point.
+	const historyPage = await context.newPage();
+	await historyPage.goto(base + "/studio/1#cases");
+	const historyRow = historyPage
+		.getByRole("list", { name: "单点测试报告" })
+		.getByRole("listitem")
+		.filter({ hasText: "测试点 7" });
+	const [details] = await Promise.all([
+		historyPage.waitForEvent("popup"),
+		historyRow.getByRole("link", { name: "报告 #" + trial.id, exact: true }).click(),
+	]);
+	await details.getByRole("heading", { name: "测试报告 #" + trial.id }).waitFor();
+	run(
+		"UPDATE jobs SET state='done',result=? WHERE id=?",
+		JSON.stringify({
+			passed: true,
+			rows: [{ program: "main", point: "7", expected: "AC", actual: "AC", detail: "" }],
+		}),
+		trial.id,
+	);
+	await details.getByRole("list", { name: "报告明细" }).getByText("实际 AC").waitFor();
+	await details.close();
+	await historyPage.close();
+
 	await section("题面");
 	// Both a repeat of the same intent and a simultaneous duplicate get the original job.
 	const key = crypto.randomUUID();

@@ -24,7 +24,7 @@ export function useStudioSession(
 	const root = ref<HTMLElement>();
 	const d = shallowRef(props.d);
 	const stage = ref("");
-	const trialReport = ref("");
+	const trialReports = ref(props.trialReports);
 	const busy = ref(false);
 	const touched = ref(false);
 	const csrf = inject<ComputedRef<string>>("csrf")!;
@@ -127,8 +127,12 @@ export function useStudioSession(
 				retry.stage,
 				false,
 			);
-			if (kind === "trial") {
-				trialReport.value = result.destination;
+			if (kind === "trial" && trial) {
+				const id = Number(result.destination.split("/").pop());
+				trialReports.value = [
+					{ id, point: trial.point },
+					...trialReports.value.filter((r) => r.id !== id),
+				].slice(0, 30);
 				busy.value = false;
 				retry = undefined;
 				return;
@@ -250,5 +254,5 @@ export function useStudioSession(
 		window.removeEventListener("beforeunload", unload);
 		window.removeEventListener("pageshow", restored);
 	});
-	return { root, d, stage, trialReport, busy, dirty, submit, refreshAfterRender, editInput };
+	return { root, d, stage, trialReports, busy, dirty, submit, refreshAfterRender, editInput };
 }

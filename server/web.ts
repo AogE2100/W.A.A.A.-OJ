@@ -578,6 +578,11 @@ routes.get("/studio/:pid", (req, res) => {
 			"SELECT id,state,json_extract(result,'$.verdict') AS verdict, json_extract(result,'$.failedCase') AS failedCase, json_extract(result,'$.scoring.score') AS score, version IS NOT NULL AS material FROM jobs WHERE kind='submit' AND problem=? ORDER BY id DESC LIMIT 30",
 			p.id,
 		),
+		trialReports: all(
+			`SELECT id, json_extract(payload,'$.trialPoint') AS point
+			FROM jobs WHERE problem=? AND kind='trial' ORDER BY id DESC LIMIT 30`,
+			p.id,
+		),
 		reports: all(
 			"SELECT id,rev,row_number() OVER (ORDER BY id) AS revision,state,json_extract(result,'$.verdict') AS verdict, verified IS NOT NULL AS passed FROM jobs WHERE problem=? AND kind='verify' ORDER BY id DESC LIMIT 30",
 			p.id,

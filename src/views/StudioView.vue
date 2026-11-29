@@ -49,7 +49,7 @@ function showValidation(event: Event) {
 			: field.validationMessage,
 	);
 }
-const { root, d, stage, trialReport, busy, dirty, submit, refreshAfterRender, editInput } = useStudioSession(
+const { root, d, stage, trialReports, busy, dirty, submit, refreshAfterRender, editInput } = useStudioSession(
 	props,
 	() => sampleEditor.value?.changes() ?? [],
 	(kind) => {
@@ -578,8 +578,10 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 							{{ answerDraft ? "公开输入与标准答案" : "隐藏测试数据" }}
 							<small>{{ Object.keys(d.cases).length }} 个测试点</small>
 						</h2>
-						<p v-if="trialReport" role="status">
-							<a :href="trialReport" target="_blank" rel="noopener">查看本次测试报告</a>
+						<p v-if="trialReports.length" role="status">
+							<a :href="'/jobs/' + trialReports[0].id" target="_blank" rel="noopener"
+								>查看最近测试报告</a
+							>
 						</p>
 						<CaseTable
 							@error="showNotice"
@@ -588,6 +590,16 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 							:problem="p.id"
 							:revision="p.rev"
 						/>
+						<h3>单点测试报告</h3>
+						<p v-if="!trialReports.length" class="muted">尚无测试报告。</p>
+						<ul v-else class="report-history" aria-label="单点测试报告">
+							<li v-for="report in trialReports" :key="report.id">
+								<a :href="'/jobs/' + report.id" target="_blank" rel="noopener"
+									>报告 #{{ report.id }}</a
+								>
+								<span v-if="report.point">测试点 {{ report.point }}</span>
+							</li>
+						</ul>
 					</div>
 					<div class="work-side">
 						<h2>添加测试点</h2>
@@ -660,22 +672,22 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 					检查标准答案。每个点须提供标准答案或由主标程生成。可在检查器页添加预期错答测试。
 				</p>
 				<Form action-name="verify" :revision="p.rev"><button>验题</button></Form>
-				<template v-for="j in reports" :key="j.id"
-					><p>
-						<a :href="'/jobs/' + j.id">报告 #{{ j.id }} · r{{ j.revision }}</a> <span
-							:class="verdictClass(j.verdict)"
-							>{{ reportStatus(j) }}</span
+				<h3>验题报告</h3>
+				<p v-if="!reports.length" class="muted">尚无验题报告。</p>
+				<ul v-else class="report-history" aria-label="验题报告">
+					<li v-for="j in reports" :key="j.id">
+						<a :href="'/jobs/' + j.id">报告 #{{ j.id }} · r{{ j.revision }}</a>
+						<span :class="verdictClass(j.verdict)">{{ reportStatus(j) }}</span>
+						<Form
+							v-if="!dirty && j.id === currentReport?.id && j.passed && j.state === 'done'"
+							action-name="publish"
+							:revision="p.rev"
 						>
-					</p>
-					<Form
-						v-if="!dirty && j.id === currentReport?.id && j.passed && j.state === 'done'"
-						action-name="publish"
-						:revision="p.rev"
-						><input type="hidden" name="report" :value="j.id" /><button>
-							发布 r{{ j.revision }}
-						</button></Form
-					>
-				</template>
+							<input type="hidden" name="report" :value="j.id" />
+							<button>发布 r{{ j.revision }}</button>
+						</Form>
+					</li>
+				</ul>
 				<details v-if="submissions.length">
 					<summary>最近提交与重评</summary>
 					<div v-for="job in submissions" :key="job.id">
@@ -703,5 +715,21 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 .mode-switch .language-action {
 	min-width: 28px;
 	padding-inline: 4px;
+}
+.report-history {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+.report-history li {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px 16px;
+	padding-block: 8px;
+	border-bottom: 1px solid var(--line);
+}
+.report-history form {
+	margin-inline-start: auto;
 }
 </style>

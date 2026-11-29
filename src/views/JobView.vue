@@ -29,28 +29,19 @@ defineProps<Pages["job"]>();
 		<p v-if="r.passed && j.kind === 'verify'">
 			<a :href="'/api/jobs/' + j.id + '/data'">查看验过的输入与标准输出</a>
 		</p>
-		<div class="sheet table-scroll">
-			<table>
-				<thead>
-					<tr>
-						<th>程序</th>
-						<th>测试点</th>
-						<th>整题预期</th>
-						<th>实际</th>
-						<th>诊断</th>
-					</tr>
-				</thead>
-				<tbody>
-					<tr v-for="row in r.rows" :key="JSON.stringify(row)">
-						<td>{{ row.program }}</td>
-						<td>{{ row.point }}</td>
-						<td>{{ row.expected }}</td>
-						<td>{{ row.actual }}</td>
-						<td>{{ row.detail }}</td>
-					</tr>
-				</tbody>
-			</table>
-		</div> </template
+		<ul v-if="r.rows?.length" class="sheet report-results" aria-label="报告明细">
+			<li v-for="(row, index) in r.rows" :key="index">
+				<div class="result-line">
+					<strong>{{ row.program }}</strong>
+					<span v-if="row.point !== '—'">{{
+						/^\d+$/.test(row.point) ? "测试点 " + row.point : row.point
+					}}</span>
+					<span>预期 {{ row.expected }}</span>
+					<span>实际 <b>{{ row.actual }}</b></span>
+				</div>
+				<p v-if="row.detail" class="diagnostic">{{ row.detail }}</p>
+			</li>
+		</ul> </template
 	><template v-else
 		><h2 class="result" :class="verdictClass(r.verdict, r.scoring?.score)">
 			{{ verdictLabel(r.verdict, r.failedCase) }}
@@ -81,3 +72,26 @@ defineProps<Pages["job"]>();
 		>{{ ["verify", "trial"].includes(j.kind) ? "返回工作台" : "查看题目" }}</a
 	>
 </template>
+
+<style scoped>
+.report-results {
+	list-style: none;
+}
+.report-results li {
+	padding-block: 10px;
+	border-bottom: 1px solid var(--line);
+}
+.report-results li:last-child {
+	border-bottom: 0;
+}
+.result-line {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 18px;
+}
+.diagnostic {
+	margin-block-start: 4px;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+</style>

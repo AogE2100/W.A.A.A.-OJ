@@ -186,6 +186,7 @@ export type Pages = {
 			failedCase: string | null;
 			material: number;
 		}[];
+		trialReports: { id: number; point: string | null }[];
 		reports: (Pick<Job, "id" | "rev" | "state"> & {
 			revision: number;
 			passed: number;

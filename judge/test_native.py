@@ -255,6 +255,47 @@ int main(int argc, char** argv) {
 			verified = json.loads(db.execute("SELECT verified FROM jobs").fetchone()[0])
 			self.assertEqual(verified["authorToolchain"], "waaa-author-1")
 
+	def test_verify_reports_missing_materials_before_compiling(self):
+		draft = {
+			"default": "en", "en": {}, "zh": {"title": "标题", "body": "正文"},
+			"samples": [{"input": "2", "output": "4"}], "cases": {}, "programs": {},
+			"time": 1, "memory": 128,
+		}
+		with sqlite3.connect(self.work / "oj.sqlite") as db:
+			db.executescript((TESTLIB.parents[1] / "server/schema.sql").read_text())
+
+			def verify():
+				job = db.execute("INSERT INTO jobs(kind,rev,payload) VALUES('verify',1,?)", (json.dumps(draft),)).lastrowid
+				db.commit()
+				subprocess.run([BINARY, "worker-once", self.work, TESTLIB], check=True, timeout=90)
+				return json.loads(db.execute("SELECT result FROM jobs WHERE id=?", (job,)).fetchone()[0])
+
+			first = verify()
+			self.assertFalse(first["passed"])
+			self.assertCountEqual([r["expected"] for r in first["rows"]], [
+				"标题", "题目描述", "至少一个评测测试点", "输入校验器", "主标程", "至少一份预期失败或部分分的参考解",
+			])
+			self.assertTrue(all("English" in r["detail"] for r in first["rows"] if r["program"] == "题面"))
+			draft["en"]["title"] = "Square"
+			draft["submissionType"] = "answers"
+			draft["cases"]["1"] = {"source": "manual", "in": "2", "out": "4"}
+			self.assertCountEqual([r["expected"] for r in verify()["rows"]], ["题目描述", "输入校验器"])
+			del draft["submissionType"]
+			draft["en"]["body"] = "Square the integer."
+			draft["programs"] = {
+				"main": {"role": "main", "language": "cpp", "code": "#include <bits/stdc++.h>\nint main(){int n;std::cin>>n;std::cout<<n*n;}"},
+				"wrong": {"role": "WA", "language": "c", "code": "int main(){}"},
+				"validator": {"role": "validator", "language": "c", "code": "int main(){}"},
+			}
+			result = verify()
+			self.assertTrue(result["passed"], result)
+			draft["programs"]["main"]["code"] = "#include <missing_test_header.hpp>\nint main(){}"
+			failed = verify()
+			self.assertFalse(failed["passed"])
+			row, = failed["rows"]
+			self.assertEqual((row["program"], row["point"]), ("main", "编译"))
+			self.assertIn("missing_test_header.hpp", row["detail"])
+
 	def test_trial_runs_all_solutions_on_one_point(self):
 		draft = {
 			"default": "en", "en": {}, "time": 1, "memory": 64,

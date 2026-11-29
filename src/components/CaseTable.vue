@@ -143,10 +143,10 @@ async function toggle(id: string, mode: Panel) {
 	overflow-wrap: anywhere;
 }
 .case-table th:first-child {
-	width: 6rem;
+	width: 25%;
 }
 .case-table th:nth-child(2) {
-	width: 3.5rem;
+	width: 16%;
 }
 .case-table th:last-child {
 	width: auto;

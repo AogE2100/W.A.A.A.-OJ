@@ -95,7 +95,7 @@ defineExpose({ changes });
 			>
 				添加样例
 			</button>
-			<button v-else type="button" @click="selected = null">新建样例</button>
+			<button v-else type="button" @click="selected = null">保存样例</button>
 		</div>
 	</div>
 </template>
