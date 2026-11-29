@@ -46,6 +46,6 @@ export default defineConfig({
 		useTabs: true,
 		tabWidth: 4,
 		printWidth: 110,
-		ignorePatterns: ["pnpm-lock.yaml", "dist/**", "instance/**"],
+		ignorePatterns: ["pnpm-lock.yaml", "dist/**", "instance/**", "**/*.html"],
 	},
 });

@@ -20,6 +20,7 @@ jobs:
               with:
                   node-version-file: .node-version
             - run: vp install --frozen-lockfile
+            - run: vp fmt
             - run: vp run verify
             - name: Build CatSilicide
               run: |
