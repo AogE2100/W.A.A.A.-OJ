@@ -1,9 +1,15 @@
 <script setup lang="ts">
+import AppSelect from "../components/AppSelect.vue";
 import { ref } from "vue";
+import ProblemPicker from "../components/ProblemPicker.vue";
 import Form from "../components/ActionForm.vue";
 import type { Pages } from "../types/page.ts";
 const props = defineProps<{ catalog?: Pages["lists"]; detail?: Pages["list"]; logged: boolean }>();
-const team = ref(props.catalog?.canPublic ? "" : (props.catalog?.teams[0]?.id ?? ""));
+const team = ref(props.catalog?.canPublic ? "" : String(props.catalog?.teams[0]?.id ?? ""));
+const visibilityOptions = [
+	{ value: "private", label: "队内私密" },
+	{ value: "public", label: "对外公开" },
+];
 function scope(name: string | null, open: number) {
 	return name === null ? "站点公共" : name + (open ? " · 公开" : " · 队内私密");
 }
@@ -11,6 +17,24 @@ function scope(name: string | null, open: number) {
 <template>
 	<header class="page-heading"><h1>{{ detail?.list.title ?? "题单" }}</h1></header>
 	<template v-if="catalog">
+		<details v-if="catalog.canPublic || catalog.teams.length" class="sheet activity-section">
+			<summary>创建题单</summary>
+			<Form inline-feedback>
+				<label>题单名称<input name="title" required maxlength="100" /></label>
+				<AppSelect
+					label="题单归属"
+					v-model="team"
+					name="team"
+					:options="[
+						...(catalog.canPublic ? [{ value: '', label: '站点公共' }] : []),
+						...catalog.teams.map((t) => ({ value: String(t.id), label: t.name })),
+					]"
+				/>
+				<AppSelect v-if="team" label="可见范围" name="visibility" :options="visibilityOptions" />
+				<ProblemPicker name="problems" label="题目" :choices="catalog.problemChoices" />
+				<button>创建题单</button>
+			</Form>
+		</details>
 		<section class="sheet table-scroll activity-section">
 			<table v-if="catalog.items.length">
 				<thead>
@@ -22,7 +46,7 @@ function scope(name: string | null, open: number) {
 				</thead>
 				<tbody>
 					<tr v-for="l in catalog.items" :key="l.id">
-						<td><a :href="'/lists/' + l.id">{{ l.title }}</a></td>
+						<td><a class="row-link" :href="'/lists/' + l.id">{{ l.title }}</a></td>
 						<td>{{ scope(l.team, l.teamPublic) }}</td>
 						<td><template v-if="logged">{{ l.solved }} / </template>{{ l.total }}</td>
 					</tr>
@@ -30,33 +54,6 @@ function scope(name: string | null, open: number) {
 			</table>
 			<p v-else class="activity-empty">暂无可查看的题单</p>
 		</section>
-		<details v-if="catalog.canPublic || catalog.teams.length" class="sheet activity-section">
-			<summary>创建题单</summary>
-			<Form inline-feedback>
-				<label>题单名称<input name="title" required maxlength="100" /></label>
-				<label
-					>题单归属<select name="team" v-model="team">
-						<option v-if="catalog.canPublic" value="">站点公共</option>
-						<option v-for="t in catalog.teams" :key="t.id" :value="t.id">
-							{{ t.name }}
-						</option>
-					</select></label
-				>
-				<label v-if="team"
-					>可见范围<select name="visibility">
-						<option value="private">队内私密</option>
-						<option value="public">对外公开</option>
-					</select></label
-				>
-				<label
-					>题号（按顺序填写，空格分隔）<textarea
-						name="problems"
-						rows="3"
-						required
-					></textarea></label
-				><button>创建题单</button>
-			</Form>
-		</details>
 	</template>
 	<template v-if="detail">
 		<p>
@@ -77,7 +74,7 @@ function scope(name: string | null, open: number) {
 				<tbody>
 					<tr v-for="p in detail.problems" :key="p.id">
 						<td>P{{ p.id }}</td>
-						<td><a :href="'/p/' + p.id">{{ p.title }}</a></td>
+						<td><a class="row-link" :href="'/p/' + p.id">{{ p.title }}</a></td>
 						<td v-if="logged">
 							<span v-if="p.solved" class="status good">AC</span><span v-else>—</span>
 						</td>
@@ -91,15 +88,13 @@ function scope(name: string | null, open: number) {
 				<label
 					>题单名称<input name="title" :value="detail.list.title" required maxlength="100"
 				/></label>
-				<label v-if="detail.canChangeVisibility"
-					>可见范围<select
-						name="visibility"
-						:value="detail.list.team_public ? 'public' : 'private'"
-					>
-						<option value="private">队内私密</option>
-						<option value="public">对外公开</option>
-					</select></label
-				>
+				<AppSelect
+					v-if="detail.canChangeVisibility"
+					label="可见范围"
+					name="visibility"
+					:default-value="detail.list.team_public ? 'public' : 'private'"
+					:options="visibilityOptions"
+				/>
 				<label
 					>题号（按顺序填写，空格分隔）<textarea
 						name="problems"

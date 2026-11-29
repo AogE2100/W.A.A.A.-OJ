@@ -156,7 +156,19 @@ function teamVisibility(value: unknown, current: number) {
 }
 teamsLists.get("/lists", (_req, res) => {
 	const uid = res.locals.g.user?.id ?? 0;
+	const teams = all(`SELECT t.id,t.name ${membership} AND m.joined=1 ORDER BY t.id`, uid);
+	const canPublic = !externalViewer(res) && !!(res.locals.g.user?.author || res.locals.g.user?.admin);
 	page(res, "lists", {
+		teams,
+		canPublic,
+		problemChoices:
+			canPublic || teams.length
+				? all(
+						`SELECT p.number AS id,p.number,${versionTitle} AS title FROM problems p JOIN versions v ON v.id=p.published
+					WHERE (?=0 OR p.external_open=1) ORDER BY p.number`,
+						Number(externalViewer(res)),
+					)
+				: [],
 		items: all(
 			`SELECT l.id,l.title,t.name AS team,l.team_public AS teamPublic,(SELECT count(*) FROM list_problems p JOIN problems item ON item.id=p.problem WHERE p.list=l.id AND (?=0 OR item.external_open=1)) AS total,
 				(SELECT count(*) FROM list_problems p JOIN problems item ON item.id=p.problem WHERE p.list=l.id AND (?=0 OR item.external_open=1) AND EXISTS
@@ -167,8 +179,6 @@ teamsLists.get("/lists", (_req, res) => {
 			uid,
 			uid,
 		),
-		teams: all(`SELECT t.id,t.name ${membership} AND m.joined=1 ORDER BY t.id`, uid),
-		canPublic: !externalViewer(res) && !!(res.locals.g.user?.author || res.locals.g.user?.admin),
 	});
 });
 teamsLists.get("/lists/:lid", (req, res) => {

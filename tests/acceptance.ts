@@ -309,6 +309,7 @@ int main(int argc, char **argv) {
 	await author.get(submission, "denied");
 	const tagged = await player.post("/p/1000", {
 		version: v2,
+		language: "cpp23@waaa-author-1",
 		code: '#include <iostream>\nint main(){long long n; std::cin >> n; std::cout << "square " << n*n;}',
 	});
 	assert.equal((await report(player, tagged)).verdict, "AC");
@@ -339,6 +340,11 @@ int main(int argc, char **argv) {
 		'public class Main {public static void main(String[] a){System.out.print(System.getProperty("java.version"));}}';
 	for (const [language, code, expected] of [
 		["", cppVersion, "13.2.0 202002"],
+		[
+			"cpp23@waaa-author-1",
+			'#include <cstdio>\n#include <utility>\nenum class Answer { value = 42 };\nint main(){printf("%s %d", __VERSION__, std::to_underlying(Answer::value));}',
+			"13.2.0 42",
+		],
 		["cpp17@waaa-author-1", cppVersion, "13.2.0 201703"],
 		["cpp14@waaa-author-1", cppVersion, "13.2.0 201402"],
 		["java", javaVersion, "21.0.4"],
@@ -364,7 +370,7 @@ int main(int argc, char **argv) {
 		const result = await report(player, job);
 		assert.equal(result.output?.trim(), expected, JSON.stringify(result));
 	}
-	console.log("PASS 默认环境、五种主版本及三种可选版本实际编译运行");
+	console.log("PASS 默认环境、五种主版本及四种可选版本实际编译运行");
 	await admin.post("/admin", { action: "grant", uid });
 	await draft("evaluation", {
 		allow_python3: "on",

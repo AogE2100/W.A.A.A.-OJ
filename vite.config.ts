@@ -13,6 +13,7 @@ export default defineConfig({
 				root + "src",
 				root + "shared/sample.ts",
 				root + "shared/problem.ts",
+				root + "shared/account.ts",
 				root + "public",
 				root + "node_modules",
 			],

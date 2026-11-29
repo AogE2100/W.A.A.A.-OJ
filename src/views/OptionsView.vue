@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppSelect from "../components/AppSelect.vue";
 import { ref } from "vue";
 import LocalThemes from "../components/LocalThemes.vue";
 import Form from "../components/ActionForm.vue";
@@ -33,7 +34,6 @@ async function rename(event: SubmitEvent) {
 	}
 }
 const theme = defineModel<string>("theme", { required: true });
-const showTags = defineModel<boolean>("showTags", { required: true });
 </script>
 <template>
 	<header><h1 class="section-bar">选项</h1></header>
@@ -127,16 +127,16 @@ const showTags = defineModel<boolean>("showTags", { required: true });
 		<div class="settings-column">
 			<section class="sheet">
 				<h2>外观与显示</h2>
-				<label
-					>显示模式
-					<select v-model="theme">
-						<option value="system">跟随系统</option>
-						<option value="light">浅色模式</option>
-						<option value="dark">深色模式</option>
-					</select>
-				</label>
+				<AppSelect
+					label="显示模式"
+					v-model="theme"
+					:options="[
+						{ value: 'system', label: '跟随系统' },
+						{ value: 'light', label: '浅色模式' },
+						{ value: 'dark', label: '深色模式' },
+					]"
+				/>
 				<LocalThemes />
-				<label><input type="checkbox" v-model="showTags" /> 在题库显示题目标签</label>
 			</section>
 			<section v-if="invite && externalInvite" class="sheet">
 				<h2>邀请码</h2>

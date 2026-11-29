@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppSelect from "../components/AppSelect.vue";
 import { useRoute } from "vue-router";
 import { useStudioSession } from "../studio-session.ts";
 import { verdictClass, verdictLabel } from "../verdict.ts";
@@ -12,6 +13,7 @@ import {
 	acceptedSourceExtensions,
 	sourceLanguage,
 } from "../../shared/problem.ts";
+import FloatingNotice from "../components/FloatingNotice.vue";
 import CaseTable from "../components/CaseTable.vue";
 import ProgramTable from "../components/ProgramTable.vue";
 import SourceFiles from "../components/SourceFiles.vue";
@@ -24,20 +26,44 @@ import SampleEditor from "../components/SampleEditor.vue";
 const props = defineProps<Pages["studio"]>();
 const sampleEditor = ref<InstanceType<typeof SampleEditor>>();
 const formKeys = ref<Record<string, number>>({});
-const { root, d, stage, trialReport, busy, error, dirty, submit, refreshAfterRender, editInput } =
-	useStudioSession(
-		props,
-		() => sampleEditor.value?.changes() ?? [],
-		(kind) => {
-			formKeys.value[kind] = (formKeys.value[kind] ?? 0) + 1;
-			if (kind === "program") {
-				programRole.value = "main";
-				bundle.value = false;
-				sourceFile.value = undefined;
-				pastedFilename.value = "main.cpp";
-			}
-		},
+const notice = ref("");
+const noticeKey = ref(0);
+function showNotice(message: string) {
+	notice.value = message;
+	noticeKey.value++;
+}
+function showValidation(event: Event) {
+	const field = event.target;
+	if (
+		!(
+			field instanceof HTMLInputElement ||
+			field instanceof HTMLTextAreaElement ||
+			field instanceof HTMLSelectElement
+		)
+	)
+		return;
+	if (field.form?.querySelector("input:invalid, textarea:invalid, select:invalid") !== field) return;
+	field.focus();
+	showNotice(
+		field.name === "input_file" && field.validity.valueMissing
+			? "请选择输入文件"
+			: field.validationMessage,
 	);
+}
+const { root, d, stage, trialReport, busy, dirty, submit, refreshAfterRender, editInput } = useStudioSession(
+	props,
+	() => sampleEditor.value?.changes() ?? [],
+	(kind) => {
+		formKeys.value[kind] = (formKeys.value[kind] ?? 0) + 1;
+		if (kind === "program") {
+			programRole.value = "main";
+			bundle.value = false;
+			sourceFile.value = undefined;
+			pastedFilename.value = "main.cpp";
+		}
+	},
+	showNotice,
+);
 const settings = ref({
 	default: props.d.default,
 	tags: props.d.tags,
@@ -87,7 +113,13 @@ function checkSourceFile(event: Event) {
 	input.setCustomValidity(valid ? "" : "请选择以下后缀的源文件：" + acceptedSourceExtensions);
 	if (!valid) input.reportValidity();
 }
-const dataModes = { point: "上传单点", zip: "导入 ZIP", generate: "生成测试点", script: "批量生成" };
+const dataModes = {
+	point: "上传单点",
+	manual: "单点编辑",
+	zip: "导入 ZIP",
+	generate: "生成测试点",
+	script: "批量生成",
+};
 const dataMode = ref<keyof typeof dataModes>("point");
 const languages = { zh: "中文", en: "English" };
 const fields = {
@@ -96,7 +128,7 @@ const fields = {
 	body: "题目描述",
 	input: "输入格式",
 	output: "输出格式",
-	explanation: "样例解释",
+	explanation: "样例说明",
 	attachments: "公开附件说明",
 };
 const roles = {
@@ -151,7 +183,7 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 			<a class="button" :href="'/studio/' + p.id + '/preview?lang=' + editLanguage"> 预览 </a>
 		</div>
 	</div>
-	<p v-if="error" role="alert">{{ error }}</p>
+	<FloatingNotice v-if="notice" :key="noticeKey" :message="notice" @dismiss="notice = ''" />
 	<p v-if="busy" role="status">正在处理…</p>
 	<div class="studio-layout">
 		<nav class="chapter-nav" aria-label="工作台章节">
@@ -170,6 +202,7 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 			ref="root"
 			:inert="busy"
 			@submit.capture="submit"
+			@invalid.capture.prevent="showValidation"
 			@click="refreshAfterRender"
 			@change="editInput"
 			@input="editInput"
@@ -259,19 +292,18 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 					</div>
 					<aside class="work-side">
 						<h2>题面配置</h2>
-						<label
-							>默认语言<select name="default" v-model="settings.default">
-								<option v-for="(label, lang) in languages" :key="lang" :value="lang">
-									{{ label }}
-								</option>
-							</select></label
-						>
-						<label
-							>难度<select name="difficulty" v-model="settings.difficulty">
-								<option value="">未分级</option>
-								<option v-for="level in difficulties" :key="level">{{ level }}</option>
-							</select></label
-						>
+						<AppSelect
+							label="默认语言"
+							name="default"
+							v-model="settings.default"
+							:options="Object.entries(languages).map(([value, label]) => ({ value, label }))"
+						/>
+						<AppSelect
+							label="难度"
+							name="difficulty"
+							v-model="settings.difficulty"
+							:options="[{ value: '', label: '未分级' }, ...difficulties]"
+						/>
 						<label>标签<input name="tags" v-model="settings.tags" /></label>
 						<div class="grid">
 							<label
@@ -383,16 +415,17 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 			<section v-show="active === 'checker'" class="sheet">
 				<h2>答案检查与工具测试</h2>
 				<Form action-name="checker" :revision="p.rev" enctype="multipart/form-data">
-					<label
-						>答案检查方式<select name="checker" v-model="settings.checker">
-							<option value="lcmp">逐行比较（行内按词）</option>
-							<option value="yesno">YES / NO（忽略大小写）</option>
-							<option v-for="name in builtinCheckers.slice(2)" :key="name" :value="name">
-								{{ name }}
-							</option>
-							<option value="custom">自定义 C++ testlib checker</option>
-						</select></label
-					>
+					<AppSelect
+						label="答案检查方式"
+						name="checker"
+						v-model="settings.checker"
+						:options="[
+							{ value: 'lcmp', label: '逐行比较（行内按词）' },
+							{ value: 'yesno', label: 'YES / NO（忽略大小写）' },
+							...builtinCheckers.slice(2),
+							{ value: 'custom', label: '自定义 C++ testlib checker' },
+						]"
+					/>
 					<label>自定义 checker 源文件<input type="file" name="cpp" /></label>
 					<label
 						>或粘贴 checker 源码<textarea name="code" rows="4" v-model="settings.code"></textarea>
@@ -406,25 +439,15 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 						:revision="p.rev"
 					>
 						<label>测试编号<input required name="key" /></label>
-						<label
-							>程序<select name="tool">
-								<option>checker</option>
-								<option>validator</option>
-							</select></label
-						>
+						<AppSelect label="程序" name="tool" :options="['checker', 'validator']" />
 						<label>输入<textarea name="input"></textarea></label>
 						<label>选手输出<textarea name="output"></textarea></label>
 						<label>标准答案<textarea name="answer"></textarea></label>
-						<label
-							>预期结果<select name="expected">
-								<option
-									v-for="value in ['AC', 'WA', 'PE', 'FAIL', 'POINTS', 'VALID', 'INVALID']"
-									:key="value"
-								>
-									{{ value }}
-								</option>
-							</select></label
-						>
+						<AppSelect
+							label="预期结果"
+							name="expected"
+							:options="['AC', 'WA', 'PE', 'FAIL', 'POINTS', 'VALID', 'INVALID']"
+						/>
 						<label>预期原始分<input type="number" step="any" name="points" /></label>
 						<button>加入工具测试</button>
 					</Form>
@@ -454,13 +477,12 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 							:revision="p.rev"
 							enctype="multipart/form-data"
 						>
-							<label
-								>用途<select name="role" v-model="programRole">
-									<option v-for="(title, role) in roles" :key="role" :value="role">
-										{{ title }}
-									</option>
-								</select></label
-							>
+							<AppSelect
+								label="用途"
+								name="role"
+								v-model="programRole"
+								:options="Object.entries(roles).map(([value, label]) => ({ value, label }))"
+							/>
 							<label>程序名（主标程与校验器使用固定名称）<input name="key" /></label>
 							<label v-if="referenceSolution"
 								><input type="checkbox" v-model="bundle" /> 按文件名上传参考解（最多 10
@@ -470,7 +492,7 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 								v-show="bundle && referenceSolution"
 								:disabled="!bundle || !referenceSolution"
 							>
-								<SourceFiles />
+								<SourceFiles floating-feedback />
 							</fieldset>
 							<fieldset
 								v-show="!bundle || !referenceSolution"
@@ -514,6 +536,7 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 							<a :href="trialReport" target="_blank" rel="noopener">查看本次单点试跑报告</a>
 						</p>
 						<CaseTable
+							@error="showNotice"
 							:programs="d.programs"
 							:stage="stage"
 							:cases="d.cases"
@@ -551,8 +574,10 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 							><button>加入批量计划</button>
 						</Form>
 						<PointUpload
-							:key="'point-' + (formKeys.point ?? 0)"
-							v-show="dataMode === 'point'"
+							v-for="mode in ['point', 'manual'] as const"
+							:key="mode + '-' + (formKeys[mode] ?? 0)"
+							v-show="dataMode === mode"
+							:mode="mode"
 							:problem="p.id"
 							:revision="p.rev"
 						/>
@@ -584,11 +609,7 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 									inputmode="numeric"
 									:pattern="pointNumberPattern"
 									title="不带前导零的正整数" /></label
-							><label
-								>生成器<select name="generator" required>
-									<option v-for="k in generators" :key="k">{{ k }}</option>
-								</select></label
-							>
+							><AppSelect label="生成器" name="generator" required :options="generators" />
 							<label>参数（JSON 字符串数组）<input name="args" /></label
 							><label
 								>整数种子（最后一个参数）<input required name="seed" type="number"

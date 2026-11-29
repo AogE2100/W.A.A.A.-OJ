@@ -5,6 +5,7 @@ import { fetchPage, router } from "./router.ts";
 import loneTrailAvatar from "./assets/lone-trail-avatar.png";
 import defaultAvatarLight from "./assets/default-avatar-light.png";
 import defaultAvatarDark from "./assets/default-avatar-dark.png";
+import AnnouncementView from "./views/AnnouncementView.vue";
 import HomeView from "./views/HomeView.vue";
 import ProblemListView from "./views/ProblemListView.vue";
 import TeamView from "./views/TeamView.vue";
@@ -104,7 +105,7 @@ async function load() {
 		const result = await fetchPage(path, controller.signal);
 		if (controller.signal.aborted) return;
 		if (result.path !== path) await router.replace(result.path);
-		else show(result.page);
+		else if (result.page) show(result.page);
 	} catch (e) {
 		if (!controller.signal.aborted) error.value = e instanceof Error ? e.message : "加载失败";
 	}
@@ -153,7 +154,7 @@ onUnmounted(() => {
 			v-if="fullAccess"
 			class="rail-item"
 			href="/"
-			:aria-current="view?.page === 'home' ? 'page' : undefined"
+			:aria-current="view?.page === 'home' || view?.page === 'announcement' ? 'page' : undefined"
 			><RailIcon name="home" />主页</a
 		>
 		<a class="rail-item" href="/contests" :aria-current="contestActive ? 'page' : undefined">
@@ -183,7 +184,7 @@ onUnmounted(() => {
 		<a
 			v-if="fullAccess"
 			class="rail-item"
-			:href="view?.user ? '/history' : '/account/login'"
+			href="/history"
 			:aria-current="
 				view?.page === 'history' ||
 				(view?.page === 'job' && !contestActive && view.data.j.kind === 'submit')
@@ -245,6 +246,11 @@ onUnmounted(() => {
 			:logged="!!view.user"
 			:admin="!!view.user?.admin"
 		/>
+		<AnnouncementView
+			v-else-if="view.page === 'announcement'"
+			v-bind="view.data"
+			:admin="!!view.user?.admin"
+		/>
 		<ContestsView v-else-if="view.page === 'contests'" :catalog="view.data" :logged="!!view.user" />
 		<RegistrationsView v-else-if="view.page === 'registrations'" v-bind="view.data" />
 		<ContestsView v-else-if="view.page === 'contest'" :detail="view.data" :logged="!!view.user" />
@@ -260,7 +266,6 @@ onUnmounted(() => {
 			@renamed="load"
 			@avatar-changed="avatarRevision++"
 			v-model:theme="theme"
-			v-model:show-tags="showTags"
 		/>
 		<HelpView v-else-if="view.page === 'help'" />
 		<ProblemListView

@@ -21,7 +21,7 @@ async function copySample(kind: "input" | "output") {
 		<h2>{{ number ? "样例 " + number : "样例" }}</h2>
 		<div v-for="kind in ['input', 'output'] as const" :key="kind" class="sample-block">
 			<div class="sample-label">
-				<h3>{{ kind === "input" ? "输入" : "输出" }}</h3>
+				<h3>{{ kind === "input" ? "样例输入" : "样例输出" }}</h3>
 				<button
 					type="button"
 					:aria-label="'复制样例' + (kind === 'input' ? '输入' : '输出')"

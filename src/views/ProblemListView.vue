@@ -1,9 +1,18 @@
 <script setup lang="ts">
+import { computed } from "vue";
+import AppSelect from "../components/AppSelect.vue";
 import { verdictClass, verdictLabel } from "../verdict.ts";
 import type { Pages } from "../types/page.ts";
 
 const props = defineProps<Pages["index"] & { logged: boolean }>();
 const showTags = defineModel<boolean>("showTags", { required: true });
+const pageNumbers = computed(() => {
+	const { pageNumber, pages } = props;
+	if (pages <= 7) return Array.from({ length: pages }, (_, i) => i + 1);
+	if (pageNumber <= 4) return [1, 2, 3, 4, 5, "right-gap", pages];
+	if (pageNumber >= pages - 3) return [1, "left-gap", pages - 4, pages - 3, pages - 2, pages - 1, pages];
+	return [1, "left-gap", pageNumber - 1, pageNumber, pageNumber + 1, "right-gap", pages];
+});
 function link(changes: Record<string, string>) {
 	const params = new URLSearchParams();
 	for (const [key, value] of Object.entries({
@@ -25,20 +34,27 @@ function link(changes: Record<string, string>) {
 		<input v-if="lang" type="hidden" name="lang" :value="lang" />
 		<div class="finder-fields">
 			<label>关键词<input type="search" name="q" :value="q" placeholder="题号、标题或标签" /></label>
-			<label
-				>题目标签<select name="tag" :value="tag">
-					<option value="">全部标签</option>
-					<option v-if="tag && !tags.includes(tag)">{{ tag }}</option>
-					<option v-for="t in tags" :key="t">{{ t }}</option>
-				</select></label
-			>
-			<label v-if="logged"
-				>个人状态<select name="progress" :value="progress">
-					<option value="">全部状态</option>
-					<option lang="en" value="solved">Solved</option>
-					<option lang="en" value="unsolved">Unsolved</option>
-				</select></label
-			>
+			<AppSelect
+				label="题目标签"
+				name="tag"
+				:default-value="tag"
+				:options="[
+					{ value: '', label: '全部标签' },
+					...(tag && !tags.includes(tag) ? [tag] : []),
+					...tags,
+				]"
+			/>
+			<AppSelect
+				v-if="logged"
+				label="个人状态"
+				name="progress"
+				:default-value="progress"
+				:options="[
+					{ value: '', label: '全部状态' },
+					{ value: 'solved', label: 'Solved' },
+					{ value: 'unsolved', label: 'Unsolved' },
+				]"
+			/>
 		</div>
 		<div class="finder-actions">
 			<strong>共 {{ total }} 道题</strong
@@ -64,7 +80,7 @@ function link(changes: Record<string, string>) {
 				<tr v-for="item in items" :key="item.id">
 					<td class="mono">P{{ item.id }}</td>
 					<td>
-						<a class="problem-link" :href="'/p/' + item.id">{{ item.title }}</a>
+						<a class="problem-link row-link" :href="'/p/' + item.id">{{ item.title }}</a>
 						<div v-if="showTags && item.tags.length" class="row-tags">
 							<a v-for="t in item.tags" :key="t" class="tag" :href="link({ tag: t })">{{
 								t
@@ -96,9 +112,32 @@ function link(changes: Record<string, string>) {
 			><a v-if="q || tag || progress" :href="link({ q: '', tag: '', progress: '' })">查看全部题目</a>
 		</div>
 		<nav v-if="pages > 1" aria-label="题库分页" class="pager">
-			<a v-if="pageNumber > 1" :href="link({ page: String(pageNumber - 1) })">上一页</a
-			><span>第 {{ pageNumber }} / {{ pages }} 页</span
-			><a v-if="pageNumber < pages" :href="link({ page: String(pageNumber + 1) })">下一页</a>
+			<a
+				class="chevron"
+				rel="prev"
+				aria-label="上一页"
+				title="上一页"
+				:href="pageNumber > 1 ? link({ page: String(pageNumber - 1) }) : undefined"
+				:aria-disabled="pageNumber === 1 || undefined"
+			></a>
+			<template v-for="item in pageNumbers" :key="item">
+				<a
+					v-if="typeof item === 'number'"
+					:href="link({ page: String(item) })"
+					:aria-label="'第 ' + item + ' 页'"
+					:aria-current="item === pageNumber ? 'page' : undefined"
+					>{{ item }}</a
+				>
+				<span v-else aria-hidden="true">…</span>
+			</template>
+			<a
+				class="chevron"
+				rel="next"
+				aria-label="下一页"
+				title="下一页"
+				:href="pageNumber < pages ? link({ page: String(pageNumber + 1) }) : undefined"
+				:aria-disabled="pageNumber === pages || undefined"
+			></a>
 		</nav>
 	</section>
 </template>
@@ -124,7 +163,8 @@ function link(changes: Record<string, string>) {
 	gap: 18px;
 	flex-wrap: wrap;
 }
-.finder-fields label {
+.finder-fields > label,
+.finder-fields > .app-select {
 	margin: 0;
 	flex: 1;
 	min-width: 120px;
@@ -194,6 +234,8 @@ function link(changes: Record<string, string>) {
 	margin-left: 10px;
 }
 .row-tags a {
+	position: relative;
+	z-index: 2;
 	text-decoration: none;
 }
 .row-tags a:hover {
@@ -217,10 +259,37 @@ function link(changes: Record<string, string>) {
 	font-size: 11px;
 }
 .pager {
-	padding: 12px 20px;
+	padding: 12px;
+	gap: 2px;
 	justify-content: flex-end;
 	border-top: 1px solid var(--line);
 	font-size: 14px;
+}
+.pager a {
+	display: grid;
+	place-items: center;
+	min-width: 30px;
+	padding-inline: 4px;
+	height: 36px;
+	text-decoration: none;
+	font-variant-numeric: tabular-nums;
+}
+.pager a[aria-current="page"] {
+	color: var(--on-band);
+	background: var(--band);
+	font-weight: bold;
+}
+.pager [rel="prev"]::after {
+	transform: rotate(135deg);
+}
+.pager [rel="next"]::after {
+	transform: rotate(-45deg);
+}
+.pager a[href]:not([aria-current]):hover {
+	background: var(--surface);
+}
+.pager [aria-disabled="true"] {
+	opacity: 0.35;
 }
 @media (max-width: 600px) {
 	.finder {

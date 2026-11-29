@@ -10,6 +10,7 @@ type Problem = {
 	canSubmit?: boolean;
 	archive?: boolean;
 };
+export type ProblemChoice = { id: number; number: number | null; title: string | null };
 type Team = { id: number; name: string };
 type TeamInfo = Team & { captain: number; joined: number; rating: number; members: Team[] };
 type Event = { id: number; name: string; start: number; end: number };
@@ -37,9 +38,10 @@ type Result = {
 	rows?: { program: string; point: string; expected: string; actual: string; detail: string }[];
 };
 export type Pages = {
+	announcement: { id: number; title: string; body: string; published: number };
 	home: {
 		announcements: {
-			items: { id: number; title: string; body: string; published: number }[];
+			items: Omit<Pages["announcement"], "body">[];
 			page: number;
 			pages: number;
 		};
@@ -51,7 +53,7 @@ export type Pages = {
 	contests: {
 		now: number;
 		admin: boolean;
-		problemChoices: { id: number; number: number | null; title: string | null }[];
+		problemChoices: ProblemChoice[];
 		items: (Event & { entries: number; externalOpen: number; rated: number })[];
 	};
 	registrations: {
@@ -63,6 +65,17 @@ export type Pages = {
 		admin: boolean;
 		event: Event & { freeze: number; externalOpen: boolean; rated: boolean; moderated: boolean };
 		phase: "before" | "live" | "after";
+		notices: { id: number; position: number | null; title: string; body: string; created: number }[];
+		questions: {
+			id: number;
+			team: string;
+			position: number | null;
+			body: string;
+			created: number;
+			answer: string | null;
+			answered: number | null;
+			publicNotice: number | null;
+		}[];
 		frozen: boolean;
 		awaitingResults: boolean;
 		ratingPending: boolean;
@@ -112,6 +125,7 @@ export type Pages = {
 		}[];
 		teams: Team[];
 		canPublic: boolean;
+		problemChoices: ProblemChoice[];
 	};
 	list: {
 		list: { id: number; title: string; teamName: string | null; team_public: number; revision: number };
@@ -156,7 +170,7 @@ export type Pages = {
 			submissions: number;
 		}[];
 	};
-	account: { mode: string };
+	account: { mode: string; loginRequired: boolean };
 	admin: { users: User[] };
 	author: {
 		problems: { id: number; number: number | null; rev: number; title: string; modifiedAt: number }[];

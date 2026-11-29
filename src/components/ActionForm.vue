@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { loginRequiredPath } from "../../shared/account.ts";
+import FloatingNotice from "./FloatingNotice.vue";
 import { navigate } from "../router.ts";
 import { inject, ref, type ComputedRef } from "vue";
 const emit = defineEmits<{ saved: [] }>();
@@ -7,9 +9,11 @@ const props = defineProps<{
 	actionName?: string;
 	revision?: number;
 	inlineFeedback?: boolean;
+	initialFeedback?: string;
+	floatingFeedback?: boolean;
 }>();
 const pending = ref(false),
-	feedback = ref("");
+	feedback = ref(props.initialFeedback ?? "");
 async function submit(event: SubmitEvent) {
 	if (!props.inlineFeedback) return;
 	event.preventDefault();
@@ -22,6 +26,7 @@ async function submit(event: SubmitEvent) {
 			method: "POST",
 			body: new FormData(form, event.submitter),
 		});
+		if (result.status === 401) return await navigate(loginRequiredPath);
 		if (!result.ok) throw new Error(await result.text());
 		emit("saved");
 		await navigate(result.url, true);
@@ -45,6 +50,7 @@ const current = location.pathname;
 		<input v-if="actionName" type="hidden" name="action" :value="actionName" />
 		<input v-if="revision !== undefined" type="hidden" name="rev" :value="revision" />
 		<slot />
-		<p v-if="feedback" role="alert" class="form-feedback">{{ feedback }}</p>
+		<FloatingNotice v-if="feedback && floatingFeedback" :message="feedback" @dismiss="feedback = ''" />
+		<p v-else-if="feedback" role="alert" class="form-feedback">{{ feedback }}</p>
 	</form>
 </template>

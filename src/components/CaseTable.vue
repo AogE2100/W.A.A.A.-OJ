@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppSelect from "./AppSelect.vue";
 import { computed, ref } from "vue";
 import { type Draft, type Point } from "../../shared/problem.ts";
 import Form from "./ActionForm.vue";
@@ -10,6 +11,7 @@ const props = defineProps<{
 	problem: number;
 	revision: number;
 }>();
+const emit = defineEmits<{ error: [message: string] }>();
 const rows = computed(() =>
 	Object.entries(props.cases).sort(([a], [b]) => a.localeCompare(b, "en", { numeric: true })),
 );
@@ -18,12 +20,11 @@ const solutions = computed(() =>
 		.filter(([, program]) => !["generator", "validator", "interactor"].includes(program.role))
 		.map(([name]) => name),
 );
-const sources: Record<string, string> = { upload: "上传", zip: "导入", generated: "生成" };
+const sources: Record<string, string> = { upload: "上传", manual: "手写", zip: "导入", generated: "生成" };
 type Part = "in" | "out";
 type Panel = "preview" | "download" | "generator";
 const panel = ref<{ id: string; mode: Panel }>();
 const previews = ref<{ part: Part; text: string; truncated: boolean }[]>([]);
-const error = ref("");
 function parts(point: Point): Part[] {
 	return point.out === undefined && !point.outFile ? ["in"] : ["in", "out"];
 }
@@ -39,7 +40,6 @@ async function toggle(id: string, mode: Panel) {
 	const current = panel.value;
 	if (mode !== "preview") return;
 	previews.value = [];
-	error.value = "";
 	try {
 		const result = await Promise.all(
 			parts(props.cases[id]).map(async (part) => {
@@ -51,7 +51,10 @@ async function toggle(id: string, mode: Panel) {
 		);
 		if (panel.value === current) previews.value = result;
 	} catch (e) {
-		if (panel.value === current) error.value = e instanceof Error ? e.message : "预览失败";
+		if (panel.value === current) {
+			panel.value = undefined;
+			emit("error", e instanceof Error && e.message ? e.message : "预览失败");
+		}
 	}
 }
 </script>
@@ -103,12 +106,12 @@ async function toggle(id: string, mode: Panel) {
 							</button>
 						</Form>
 						<Form action-name="trial" :revision="revision">
-							<select name="solution" :aria-label="'测试点 ' + id + ' 的试跑程序'">
-								<option value="">全部参考解</option>
-								<option v-for="key in solutions" :key="key" :value="key">
-									{{ key }}
-								</option>
-							</select>
+							<AppSelect
+								:label="'测试点 ' + id + ' 的试跑程序'"
+								hide-label
+								name="solution"
+								:options="[{ value: '', label: '全部参考解' }, ...solutions]"
+							/>
 							<button name="point" :value="id">单点试跑</button>
 						</Form>
 						<Form action-name="delete_case" :revision="revision"
@@ -120,8 +123,7 @@ async function toggle(id: string, mode: Panel) {
 			<tr v-if="panel?.id === id">
 				<td colspan="3">
 					<template v-if="panel.mode === 'preview'">
-						<p v-if="error" role="alert">{{ error }}</p>
-						<p v-else-if="!previews.length" role="status">正在读取…</p>
+						<p v-if="!previews.length" role="status">正在读取…</p>
 						<div v-for="file in previews" :key="file.part" class="program-source">
 							<strong>{{ id }}.{{ file.part }}</strong>
 							<small v-if="file.truncated">（前 4 KiB）</small>

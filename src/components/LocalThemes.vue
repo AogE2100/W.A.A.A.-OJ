@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppSelect from "./AppSelect.vue";
 import { ref } from "vue";
 import { importSkin, library, preview, saveSelection } from "../theme/local.ts";
 const error = ref("");
@@ -29,20 +30,15 @@ function select(name: string, apply = false, remove = false) {
 </script>
 <template>
 	<div class="local-themes">
-		<label
-			>本地主题<select
-				:value="library.active"
-				:disabled="busy || !!preview"
-				@change="select(($event.target as HTMLSelectElement).value)"
-			>
-				<option value="">孤星（默认）</option>
-				<option v-for="skin in library.skins" :key="skin.name" :value="skin.name">
-					{{ skin.name }}
-				</option>
-			</select></label
-		>
+		<AppSelect
+			label="本地主题"
+			:model-value="library.active"
+			@update:model-value="select($event)"
+			:disabled="busy || !!preview"
+			:options="[{ value: '', label: '孤星（默认）' }, ...library.skins.map((skin) => skin.name)]"
+		/>
 		<label>导入主题包<input type="file" accept=".zip" :disabled="busy" @change="chooseFile" /></label>
-		<small>仅保存在此浏览器。<a href="/themes/example.zip" download>下载主题示例</a></small>
+		<small>仅保存在此浏览器。<a href="/help?doc=themes">个性主题制作教程</a></small>
 		<div v-if="preview">
 			<p role="status">
 				正在预览「{{ preview.name }}」<template

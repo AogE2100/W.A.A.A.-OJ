@@ -5,7 +5,6 @@ import type { Pages } from "../types/page.ts";
 defineProps<{ board: Pages["home"]["announcements"]; admin: boolean }>();
 const time = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
 const composing = ref(false);
-const target = "/announcements";
 </script>
 
 <template>
@@ -27,7 +26,7 @@ const target = "/announcements";
 			v-show="composing"
 			id="compose-announcement"
 			inline-feedback
-			:target="target"
+			target="/announcements"
 			action-name="publish"
 		>
 			<label>标题<input name="title" required maxlength="100" /></label>
@@ -35,22 +34,14 @@ const target = "/announcements";
 			<button>发布</button>
 		</Form>
 		<p v-if="!board.items.length" class="empty-note">暂无已发布的公告。</p>
-		<details v-for="item in board.items" :key="item.id" class="notice">
-			<summary>
-				<strong>{{ item.title }}</strong>
+		<ul v-else class="notices">
+			<li v-for="item in board.items" :key="item.id">
+				<a :href="'/announcements/' + item.id">{{ item.title }}</a>
 				<time :datetime="new Date(item.published * 1000).toISOString()">{{
 					time.format(item.published * 1000)
 				}}</time>
-			</summary>
-			<p class="body">{{ item.body }}</p>
-			<details v-if="admin">
-				<summary>删除公告</summary>
-				<Form inline-feedback :target="target" action-name="delete">
-					<input type="hidden" name="id" :value="item.id" />
-					<button class="secondary">确认删除</button>
-				</Form>
-			</details>
-		</details>
+			</li>
+		</ul>
 		<nav v-if="board.pages > 1" aria-label="公告分页">
 			<a v-if="board.page > 1" :href="'/?announcements=' + (board.page - 1) + '#announcements'"
 				>上一页</a
@@ -66,27 +57,30 @@ const target = "/announcements";
 </template>
 
 <style scoped>
-summary {
-	cursor: pointer;
+.notices {
+	list-style: none;
+	margin: 0;
+	padding: 0;
 }
-.notice {
+.notices li {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 12px;
 	padding-block: 12px;
 	border-bottom: 1px solid var(--line);
+}
+.notices a {
+	font-weight: 600;
 	overflow-wrap: anywhere;
 }
 time {
-	display: inline-block;
-	margin-inline-start: 0.75em;
+	flex-shrink: 0;
 	color: var(--muted);
 	font-size: 13px;
 }
-.body {
-	white-space: pre-wrap;
-	margin-block: 12px;
-}
 form,
-nav,
-.notice details {
+nav {
 	margin-block-start: 12px;
 }
 nav {

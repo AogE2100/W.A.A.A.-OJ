@@ -408,6 +408,19 @@ tbody tr:last-child td {
 tbody tr:hover {
 	background: light-dark(var(--ivory), var(--dark-gray));
 }
+tr:has(.row-link) {
+	position: relative;
+	isolation: isolate;
+}
+a.row-link {
+	text-decoration: none;
+}
+.row-link::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	z-index: 1;
+}
 .problem-link {
 	font-weight: 650;
 	text-decoration: none;
@@ -450,6 +463,14 @@ button:hover,
 .button:hover {
 	filter: brightness(0.92);
 	text-decoration: none;
+}
+.chevron::after {
+	content: "";
+	width: 7px;
+	height: 7px;
+	flex: none;
+	border: solid currentColor;
+	border-width: 0 1.5px 1.5px 0;
 }
 .secondary,
 button.quiet {
@@ -750,7 +771,7 @@ legend:not(.sr-only) {
 	align-items: center;
 	gap: 8px;
 }
-.row-actions button {
+.row-actions button:not([role="combobox"]) {
 	min-height: 30px;
 	padding: 2px 4px;
 	border: 0;
@@ -760,8 +781,8 @@ legend:not(.sr-only) {
 	text-decoration: underline;
 	text-underline-offset: 4px;
 }
-.row-actions button:hover,
-.row-actions button[aria-expanded="true"] {
+.row-actions button:not([role="combobox"]):hover,
+.row-actions button:not([role="combobox"])[aria-expanded="true"] {
 	background: var(--surface);
 }
 .case-downloads,
@@ -776,6 +797,7 @@ legend:not(.sr-only) {
 .studio-body summary {
 	cursor: pointer;
 }
+.row-actions button.delete-action,
 .studio-body form:has(input[value^="delete_"]) button,
 .page-admin button[value="remove"] {
 	background: var(--destructive-background);
@@ -855,8 +877,10 @@ legend:not(.sr-only) {
 	margin-inline: auto;
 }
 .sample-tests {
-	font: 0.9em/21px var(--font-code, Consolas, "Lucida Console", "Andale Mono", "Courier New", monospace);
 	margin-bottom: 1em;
+}
+.sample-tests > h2 {
+	margin-bottom: 12px;
 }
 .sample-block {
 	border: 1px solid var(--line);
@@ -868,8 +892,8 @@ legend:not(.sr-only) {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	padding: 0.25em;
-	font-size: 1.3em;
+	padding: 4px 8px;
+	font-size: 0.875em;
 	border-bottom: 1px solid var(--line);
 	background: var(--surface);
 }
@@ -891,6 +915,7 @@ legend:not(.sr-only) {
 	display: none;
 }
 .sample-content {
+	font: 0.9em/1.25 var(--font-code, Consolas, "Lucida Console", "Andale Mono", "Courier New", monospace);
 	display: grid;
 	grid-template-columns: auto minmax(0, 1fr);
 }
@@ -990,18 +1015,6 @@ pre {
 	display: grid;
 	place-items: start center;
 	padding-top: clamp(32px, 7vh, 90px);
-}
-.account-box {
-	width: min(100%, 420px);
-	border-top: 9px solid transparent;
-	background:
-		linear-gradient(to bottom, var(--mint) 0 3px, var(--amber) 3px 6px, var(--brick) 6px 9px) top / 100%
-			9px no-repeat border-box,
-		var(--paper);
-	padding: 32px;
-}
-.account-box h1 {
-	font-size: 32px;
 }
 .account-form:has(.form-feedback) {
 	display: flex;
@@ -1104,9 +1117,6 @@ pre {
 	.grid {
 		grid-template-columns: 1fr;
 	}
-	.account-box {
-		padding: 23px;
-	}
 	.chapter-nav {
 		padding: 6px;
 	}
@@ -1170,6 +1180,10 @@ pre {
 }
 .scoreboard .table-scroll :is(td, th) {
 	white-space: nowrap;
+}
+.scoreboard .solved-count,
+.scoreboard .solved-count ~ :is(th, td) {
+	text-align: center;
 }
 .scoreboard th[scope="row"] {
 	background: transparent;

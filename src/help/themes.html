@@ -1,42 +1,48 @@
 <article class="judge-guide">
-	<h1 class="section-bar">本地主题</h1>
+	<h1 class="section-bar">制作个性主题</h1>
+	<h2>1. 创建配色文件</h2>
 	<p>
-		在「选项」中导入
-		ZIP，可先预览，再应用或取消。已保存的主题可随时切换，选择「孤星（默认）」即可恢复。应用同名主题会替换已保存的版本，选择「移除当前主题」可删除正在使用的自定义主题。主题由这个浏览器内使用本站的人共用，清理站点数据后会移除。
+		创建<code>theme.json</code>。下面列出了全部配色项，浅色和深色模式使用相同的字段，省略的项沿用本站默认色。复制后，删除每行的
+		<code>//</code> 及其后的注释，再以 UTF-8 保存。
 	</p>
-	<p>
-		<a href="/themes/example.zip" download>下载「港湾」示例主题</a>，解压后编辑根目录的
-		<code>theme.json</code> 和 <code>icons/</code> 下的 PNG，再将它们直接压成 ZIP。
-	</p>
-	<h2>颜色</h2>
-	<p>
-		<code>version</code> 填 1，<code>name</code> 填主题名。<code>light</code> 和
-		<code>dark</code> 分别对应浅色和深色模式。省略的颜色沿用默认值，填写的值使用六位十六进制颜色。
-	</p>
-	<pre>
-{
+	<pre><code>{
 	"version": 1,
-	"name": "海蓝",
-	"light": { "band": "#183849", "on-band": "#ffffff" },
-	"dark": { "band": "#0c2634", "on-band": "#f5f8fa" }
-}</pre>
-	<p>
-		背景可用 <code>canvas</code>、<code>paper</code>、<code>surface</code>，正文可用
-		<code>ink</code>、<code>muted</code>。标题和导航使用 <code>band</code>、<code>on-band</code>。边框使用
-		<code>line</code>、<code>control-border</code>。强调色可用
-		<code>mint</code>、<code>amber</code>、<code>brick</code>、<code>signal</code>、<code
-			>control-accent</code
-		>
-		和 <code>on-accent</code>。页面标题的三色条可随主题配色，左上角网站图标的三色条始终使用原色。
-	</p>
-	<h2>字体</h2>
+	"name": "主题显示名称", 
+	"light": {                      // 浅色模式，色值使用六位十六进制
+		"canvas": "#edf4f6",         // 页面底色
+		"paper": "#ffffff",          // 卡片和输入框的底色
+		"surface": "#e2ecef",        // 次要按钮等控件的底色
+		"ink": "#172d35",            // 标题和正文的文字颜色
+		"muted": "#52676e",          // 辅助文字，如日期和空列表提示
+		"line": "#cbd9de",           // 表格分隔线和卡片边框
+		"control-border": "#718991", // 输入框和下拉框的边框
+		"band": "#183849",           // 侧栏和标题栏的底色
+		"on-band": "#ffffff",        // 侧栏和标题栏上的文字颜色
+		"signal": "#f19b64",         // 主要按钮底色和当前导航项的标记色
+		"control-accent": "#91cbb6", // 复选框勾选等控件的强调色
+		"on-accent": "#172d35",      // 主要按钮等强调色背景上的文字颜色
+		"mint": "#87c2b0",           // 标题三色条的第一色，也用于通过状态
+		"amber": "#eba93b",          // 标题三色条的第二色，也用于警示状态
+		"brick": "#9a2d28"           // 标题三色条的第三色，也用于错误提示
+	},
+	"dark": {                       // 深色模式，可按上面的字段单独配色
+		"band": "#0c2634",           // 深色侧栏和标题栏的底色
+		"on-band": "#f5f8fa"         // 深色侧栏和标题栏上的文字颜色
+	}
+}</code></pre>
+	<h2>2. 添加字体（可选）</h2>
 	<p>
 		在 <code>theme.json</code> 中添加可选的 <code>fonts</code> 对象。<code>ui</code> 用于界面，<code
 			>heading</code
 		>
 		用于标题，<code>reading</code> 用于阅读内容，<code>code</code>
-		用于代码和样例。每项填一个本机字体名，或填 ZIP 中的 WOFF2 文件路径。例如：
+		用于代码和样例。
 	</p>
+	<ul>
+		<li>沿用站点默认字体时，省略对应的项。
+		<li>使用设备上已安装的字体时，直接写字体名。设备缺少这款字体时，会回退到站点字体。</li>
+		<li>随主题提供字体时，把 WOFF2 文件放进 ZIP 的 <code>fonts/</code> 目录，再写相对于 ZIP 根目录的路径。</li>
+	</ul>
 	<pre>
 "fonts": {
 	"ui": "Helvetica",
@@ -48,13 +54,35 @@
 		字体文件放在
 		<code>fonts/</code>
 		下，文件名可使用英文字母、数字、下划线和短横线。包内每个字体文件都要在 fonts
-		中引用，多处可以引用同一个文件。本机缺少指定字体时会回退到站点字体。字号和行距由站点统一设置，阅读时可以使用浏览器缩放。
+		中引用，多处可以引用同一个文件。字号和行距由站点统一设置，阅读时可以使用浏览器缩放。
 	</p>
-	<h2>侧栏图标</h2>
+	<h2>3. 替换侧栏图标（可选）</h2>
 	<p>
-		在 <code>icons/</code> 中按入口命名 PNG：主页 home、比赛 contest、题库 library、题单 list、提交
-		submit、出题 author、队伍 teams、帮助 help、选项 options。例如
-		<code>icons/home.png</code> 会替换主页图标。图标等比缩放到原有位置，省略的图标沿用默认样式。
+		在 <code>theme.json</code> 旁新建 <code>icons</code> 文件夹，将 PNG 按入口命名：主页 home、比赛
+		contest、题库 library、题单 list、提交 submit、出题 author、队伍 teams、帮助 help、选项 options。图标等比缩放到原有位置，省略的图标沿用默认样式。
 	</p>
-	<p>ZIP 和解压后的文件总量均限 512 KiB，配置限 8 KiB。每张 PNG 最大 256 × 256 像素、64 KiB。</p>
+	<h2>4. 打包并预览</h2>
+	<p>只改配色时，包内只需 <code>theme.json</code>。如果还修改了标题字体和主页图标，压缩包结构如下：</p>
+	<pre><code>我的主题.zip
+├── theme.json
+├── fonts/
+│   └── title.woff2
+└── icons/
+    └── home.png</code></pre>
+	<p>ZIP 和解压后的文件总量均限 512 KiB，配置文件限 8 KiB。每张 PNG 最大 256 × 256 像素、64 KiB。</p>
+	<ol>
+		<li>
+			打开存放 <code>theme.json</code> 的文件夹，选中该文件和用到的资源目录，一起压缩为 ZIP。打开压缩包，确认第一层就能看到 <code>theme.json</code>。
+		</li>
+		<li>
+			进入<a href="/options">选项</a>，在「外观与显示」中点击「导入主题包」，选择
+			ZIP。页面会立即预览新配色，可以切换「显示模式」对照查看。
+		</li>
+		<li>
+			点击「应用主题」保存，或点击「取消预览」返回之前的配色。修改文件后重新打包并导入，应用时会替换同名主题。
+		</li>
+	</ol>
+	<p>
+		已保存的主题可在「本地主题」中切换。选择「孤星（默认）」即可恢复默认外观。要删除自定义主题，先选中它，再点击「移除当前主题」。主题保存在当前浏览器，同一浏览器配置中的本站账号共用，清理站点数据后会移除。
+	</p>
 </article>

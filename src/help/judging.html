@@ -2,6 +2,7 @@
 	<h1 id="guide-title" class="section-bar">CatSilicide 评测说明</h1>
 	<nav aria-label="文档目录">
 		<a href="#submit">提交与自测</a>
+		<a href="#toolchains">工具链与编译参数</a>
 		<a href="#verdicts">判定速查</a>
 		<a href="#publish">验题与发布</a>
 		<a href="#rules">评测规则</a>
@@ -25,23 +26,60 @@
 		作为相应语言的入口。源码文件放在同一级目录，文件名使用英文字母、数字、下划线、点或连字符。
 	</p>
 	<p>
-		CatSilicide 的默认语言环境为GNU C11、GNU C++20、Java 21、Kotlin/JVM 1.9.24 和 Python 3.9.18（PyPy3）。
-		题目开放 C++ 时，选手还可选 GNU C++17 或 GNU C++14；开放 Java 时还可选 Java 17。
-		正式提交和自测均使用所选版本，出题程序统一使用对应语言的固定版本。
-	</p>
-	<p>
 		在提交答案题的提交页可以下载各点输入。下载例如 <code>1.in</code> 的输入，在本地求出答案，将
 		<code>1.out</code> 等文件多选上传，也可将它们直接放在一个 ZIP
 		的根目录提交。答案文件数取决于题目点数。缺交的点按空文件交给 checker，由该题规则决定结果。
 	</p>
 	<p>
-		结果页自动更新排队和运行状态。内部成员可在「提交」查看个人历史，参赛者可在比赛详情查看「本场提交」。题库中曾通过的题目显示
+		结果页自动更新排队和运行状态。内部成员可在「提交」查看个人历史，参赛者可在比赛的「提交」标签页查看本场记录。题库中曾通过的题目显示
 		AC，其余显示最近一次正式提交的状态。
 	</p>
 	<p>
 		原生代码题的提交页可展开「自测」，输入自己的测试数据并运行。页面预览标准输出的前 64
 		KiB。输出超过预览长度时，可在保留期内下载完整输出。自测只运行一次，返回实际输出。交互题的自测也使用你填写的固定输入。自测记录独立于正式提交和通过率。
 	</p>
+
+	<h2 id="toolchains">工具链与编译参数</h2>
+	<p>正式代码提交和自测使用相同的编译命令。题目开放的语言以提交页为准。</p>
+	<h3>工具链</h3>
+	<ul>
+		<li>C · GCC 13.2.0</li>
+		<li>C++ · G++ 13.2.0</li>
+		<li>Java 21 · OpenJDK 21.0.4</li>
+		<li>Java 17 · OpenJDK 17.0.17</li>
+		<li>Kotlin/JVM 1.9.24 · OpenJDK 21.0.4</li>
+		<li>Python 3.9.18 · PyPy3 7.3.15</li>
+	</ul>
+	<h3>编译参数</h3>
+	<p>以下命令以单文件提交为例。</p>
+	<ul>
+		<li><strong>C11</strong>: <code>gcc -std=gnu11 -O2 -pipe main.c -o program -lm</code></li>
+		<li><strong>C++20</strong>: <code>g++ -std=gnu++20 -O2 -pipe main.cpp -o program -lm</code></li>
+		<li>C++23: <code>g++ -std=gnu++23 -O2 -pipe main.cpp -o program -lm</code></li>
+		<li>C++17: <code>g++ -std=gnu++17 -O2 -pipe main.cpp -o program -lm</code></li>
+		<li>C++14: <code>g++ -std=gnu++14 -O2 -pipe main.cpp -o program -lm</code></li>
+		<li><strong>Java 21</strong>: <code>javac -encoding UTF-8 -d classes Main.java</code></li>
+		<li>Java 17: <code>javac -encoding UTF-8 -d classes Main.java</code></li>
+		<li>
+			<strong>Kotlin/JVM 1.9.24</strong>: 
+			<code
+				>java -Xmx512m -XX:+UseSerialGC -cp "$KOTLIN_HOME/lib/kotlin-compiler.jar"
+				org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -kotlin-home "$KOTLIN_HOME" -jdk-home "$JAVA_HOME"
+				-d classes Main.kt</code
+			>
+		</li>
+		<li><strong>Python 3.9.18</strong>: <code>pypy3 -m py_compile main.py</code></li>
+	</ul>
+	<p>
+		加粗表示默认选项。
+	</p>
+	<p>
+		选择「按文件名上传」时，命令中的默认源文件名替换为本次提交的源文件列表，入口文件排在首位。C/C++
+		头文件可用
+		<code>#include</code> 引用。Python 在此模式下使用 <code>pypy3 -I -m py_compile</code>
+		检查所有提交的模块，然后用 PyPy3 运行所选入口文件。
+	</p>
+	<p>提交答案题直接将每个测试点的答案文件交给 checker，无需编译。</p>
 
 	<h2 id="verdicts">判定速查</h2>
 	<dl>
@@ -71,7 +109,7 @@
 
 	<h2 id="publish">验题与发布</h2>
 	<p>
-		获得出题权限后，从「出题」页面新建或打开题目。在「题面」填写双语正文并添加公开附件，在「测试数据」维护公共样例和评测测试点。中英文共用样例输入输出，样例解释分别填写。代码题验题至少需要默认语言的标题和正文、一个测试点、主标程、输入校验器，以及一份有预期错误或部分分结果的参考解。可上传单点、导入小型
+		获得出题权限后，从「出题」页面新建或打开题目。在「题面」填写双语正文并添加公开附件，在「测试数据」维护公共样例和评测测试点。中英文共用样例输入输出，样例解释分别填写。代码题验题至少需要默认语言的标题和正文、一个测试点、主标程、输入校验器，以及一份有预期错误或部分分结果的参考解。可手写单点的输入和标准输出、上传单点文件、导入小型
 		ZIP，或配置生成器的参数和种子。编号使用不带前导零的正整数。草稿中的生成点可查看生成参数，验题时生成输入。批量生成时每行按
 		<code>生成器 参数… 种子 &gt; 编号</code> 填写，目标写 <code>$</code> 取最小空号。ZIP
 		根目录放置同编号的 <code>.in</code> 和可选的 <code>.out</code> 文件。单点上传支持每题最多 200
@@ -83,10 +121,7 @@
 		<code>Main</code> 类，Kotlin 使用顶层 <code>main</code> 函数。
 	</p>
 	<p>
-		主标程和其他参考解也可在工作台按文件名上传 1–10 个源文件，选择入口。出题程序使用固定环境：C 使用 GCC
-		13.2.0（<code>-std=gnu11</code>），C++ 使用 G++ 13.2.0（<code>-std=gnu++20</code>），Java 使用 OpenJDK
-		21.0.4，Kotlin/JVM 使用 1.9.24，Python 3.9.18 使用 PyPy3
-		7.3.15。题目按语言控制选手准入，具体可用版本见提交页。
+		主标程和其他参考解也可在工作台按文件名上传 1–10 个源文件，选择入口。出题程序使用<a href="#toolchains">工具链与编译参数</a>中提到的默认选项作为固定环境。题目按语言控制选手准入，具体可用版本见提交页。
 	</p>
 	<p>
 		切换工作台章节和题面语言会保留编辑内容。点击「退出」或站内导航时，有修改会等待保存成功，无修改直接离开。保存失败或另一窗口已提交修改时，当前编辑会保留。遇到修订冲突，请先复制需要保留的内容，再重新打开草稿核对。刷新或关闭标签页时，浏览器可能提示离开，留在本页可继续编辑。点击「验题」会将所有编辑区一起保存到一个新修订，即使未修改内容也会新建修订。只有最新修订的最新通过报告可以发布。

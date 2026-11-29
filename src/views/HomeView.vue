@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { loginRequiredPath } from "../../shared/account.ts";
 import HomeAnnouncements from "../components/HomeAnnouncements.vue";
 import type { Pages } from "../types/page.ts";
 import { verdictClass, verdictLabel } from "../verdict.ts";
@@ -222,7 +223,9 @@ const states: Record<string, string> = { queued: "排队中", running: "评测�
 					</li>
 				</ul>
 				<p v-else-if="logged" class="empty-note">暂无正式提交记录。</p>
-				<p v-else class="empty-note"><a href="/account/login">登录</a>后查看最近提交和评测结果。</p>
+				<p v-else class="empty-note">
+					<a :href="loginRequiredPath">登录</a>后查看最近提交和评测结果。
+				</p>
 			</section>
 		</div>
 	</div>

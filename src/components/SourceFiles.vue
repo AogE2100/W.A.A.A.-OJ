@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import AppSelect from "./AppSelect.vue";
 import { ref } from "vue";
+const props = defineProps<{ floatingFeedback?: boolean }>();
 const names = ref<string[]>([]);
 const entry = ref("");
 const error = ref("");
@@ -15,6 +17,7 @@ function select(event: Event) {
 				? "单个源文件超过 256 KiB"
 				: "";
 	input.setCustomValidity(error.value);
+	if (props.floatingFeedback && error.value) input.reportValidity();
 }
 </script>
 <template>
@@ -26,10 +29,6 @@ function select(event: Event) {
 			required
 			@change="select"
 	/></label>
-	<label v-if="names.length"
-		>入口文件<select name="entry" v-model="entry" required>
-			<option v-for="name in names" :key="name">{{ name }}</option>
-		</select></label
-	>
-	<p v-if="error" role="alert">{{ error }}</p>
+	<AppSelect v-if="names.length" label="入口文件" name="entry" v-model="entry" required :options="names" />
+	<p v-if="error && !floatingFeedback" role="alert">{{ error }}</p>
 </template>

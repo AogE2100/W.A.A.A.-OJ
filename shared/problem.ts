@@ -10,14 +10,15 @@ export const problemLanguages = {
 export type ProblemLanguage = keyof typeof problemLanguages;
 
 export const submissionLanguages = {
-	"cpp@waaa-author-1": { family: "cpp", label: "GNU C++20 · G++ 13.2.0", tier: "primary" },
-	"c@waaa-author-1": { family: "c", label: "GNU C11 · GCC 13.2.0", tier: "primary" },
-	"java@waaa-author-1": { family: "java", label: "Java 21 · OpenJDK 21.0.4", tier: "primary" },
-	"kotlin@waaa-author-1": { family: "kotlin", label: "Kotlin/JVM 1.9.24", tier: "primary" },
-	"python3@waaa-author-1": { family: "python3", label: "Python 3.9.18 · PyPy3 7.3.15", tier: "primary" },
-	"cpp17@waaa-author-1": { family: "cpp", label: "GNU C++17 · G++ 13.2.0", tier: "extra" },
-	"cpp14@waaa-author-1": { family: "cpp", label: "GNU C++14 · G++ 13.2.0", tier: "extra" },
-	"java17@waaa-author-1": { family: "java", label: "Java 17 · OpenJDK 17.0.17", tier: "extra" },
+	"cpp@waaa-author-1": { family: "cpp", label: "C++20", tier: "primary" },
+	"c@waaa-author-1": { family: "c", label: "C11", tier: "primary" },
+	"java@waaa-author-1": { family: "java", label: "Java 21", tier: "primary" },
+	"kotlin@waaa-author-1": { family: "kotlin", label: "Kotlin 1.9.24", tier: "primary" },
+	"python3@waaa-author-1": { family: "python3", label: "Python 3.9.18", tier: "primary" },
+	"cpp23@waaa-author-1": { family: "cpp", label: "C++23", tier: "extra" },
+	"cpp17@waaa-author-1": { family: "cpp", label: "C++17", tier: "extra" },
+	"cpp14@waaa-author-1": { family: "cpp", label: "C++14", tier: "extra" },
+	"java17@waaa-author-1": { family: "java", label: "Java 17", tier: "extra" },
 } as const satisfies Record<string, { family: ProblemLanguage; label: string; tier: "primary" | "extra" }>;
 export type SubmissionLanguage = keyof typeof submissionLanguages;
 export const sourceExtensions = {

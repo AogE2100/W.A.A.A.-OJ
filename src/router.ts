@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from "vue-router";
+import { loginRequiredPath } from "../shared/account.ts";
 import type { Page } from "./types/page.ts";
 
 type PageResult = { page?: Page; error?: string };
@@ -22,6 +23,7 @@ export const router = createRouter({
 
 export async function fetchPage(path: string, signal: AbortSignal) {
 	const response = await fetch("/api" + path, { signal });
+	if (response.status === 401) return { path: loginRequiredPath };
 	if (!response.ok) throw new Error(await response.text());
 	const url = new URL(response.url);
 	return {
@@ -43,6 +45,7 @@ router.beforeResolve(async (to, from) => {
 	try {
 		const result = await fetchPage(path, controller.signal);
 		if (controller.signal.aborted) return false;
+		if (!result.page) return result.path;
 		if (result.path !== path) return result.path + to.hash;
 		to.meta.result = { page: result.page };
 	} catch (e) {

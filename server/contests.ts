@@ -60,7 +60,10 @@ export function contestAccess(contest: unknown, pid: number, res: Response, subm
 	const registration = entryFor(e.id, res.locals.g.user?.id ?? 0);
 	const entry = registration?.status ? undefined : registration;
 	if (submission && (!entry || now < e.start || now >= e.end)) reject("仅已报名成员可在比赛期间提交", 403);
-	if (now < e.end && !res.locals.g.user?.admin && (now < e.start || !entry)) reject("赛题暂未开放", 403);
+	if (now < e.end && !res.locals.g.user?.admin && (now < e.start || !entry)) {
+		logged(res);
+		reject("赛题暂未开放", 403);
+	}
 	const cp =
 		one(
 			"SELECT cp.version,p.external_open FROM contest_problems cp JOIN problems p ON p.id=cp.problem WHERE contest=? AND problem=?",
@@ -246,6 +249,7 @@ contests.post("/contests/:cid/register", (req, res) => {
 	res.redirect(303, "/contests/" + req.params.cid);
 });
 contests.get("/contests/:cid/registrations", (req, res) => {
+	logged(res);
 	if (!res.locals.g.user?.admin) reject("仅管理员可管理报名", 403);
 	const e = event(Number(req.params.cid));
 	const entries = all(
@@ -277,14 +281,85 @@ contests.post("/contests/:cid/registrations/:entry", (req, res) => {
 	});
 	res.redirect(303, "/contests/" + req.params.cid + "/registrations");
 });
+function messageText(value: unknown, limit: number, label: string) {
+	if (typeof value !== "string" || !value.trim() || value.trim().length > limit)
+		reject(label + "须为 1 至 " + limit + " 个字符");
+	return value.trim();
+}
+contests.post("/contests/:cid/messages", (req, res) => {
+	const uid = logged(res);
+	const cid = Number(req.params.cid);
+	const f = req.body;
+	tx(() => {
+		const e = visibleEvent(cid, res);
+		if (f.action === "ask") {
+			const mine = entryFor(cid, uid);
+			if (!mine || mine.status) reject("仅已获准参赛的成员可提问", 403);
+			const now = Date.now() / 1000;
+			if (now < e.start || now >= e.end) reject("仅比赛进行中可提问", 409);
+			const position = f.position === "" || f.position === undefined ? null : Number(f.position);
+			if (
+				position !== null &&
+				(typeof f.position !== "string" ||
+					!/^\d+$/.test(f.position) ||
+					!Number.isSafeInteger(position) ||
+					!one("SELECT 1 FROM contest_problems WHERE contest=? AND position=?", cid, position))
+			)
+				reject("请选择本场赛题");
+			run(
+				"INSERT INTO contest_questions(contest,entry,position,body) VALUES(?,?,?,?)",
+				cid,
+				mine.id,
+				position,
+				messageText(f.body, 4000, "问题"),
+			);
+			return;
+		}
+		if (!res.locals.g.user.admin) reject("仅管理员可发布公告或答复", 403);
+		if (f.action === "announce") {
+			run(
+				"INSERT INTO contest_notices(contest,title,body) VALUES(?,?,?)",
+				cid,
+				messageText(f.title, 100, "标题"),
+				messageText(f.body, 4000, "公告"),
+			);
+			return;
+		}
+		if (f.action !== "reply" || !["team", "contest"].includes(f.scope)) reject("答复方式无效");
+		const q =
+			one(
+				"SELECT id,position,answer FROM contest_questions WHERE contest=? AND id=?",
+				cid,
+				Number(f.question),
+			) ?? reject("本场比赛没有这条提问", 404);
+		if (q.answer !== null) reject("该提问已答复，请刷新", 409);
+		const answer = messageText(f.answer, 4000, "答复");
+		const notice =
+			f.scope === "contest"
+				? run(
+						"INSERT INTO contest_notices(contest,position,title,body) VALUES(?,?,'公开澄清',?)",
+						cid,
+						q.position,
+						answer,
+					).lastInsertRowid
+				: null;
+		run(
+			"UPDATE contest_questions SET answer=?,answered=unixepoch(),public_notice=? WHERE id=?",
+			answer,
+			notice,
+			q.id,
+		);
+	});
+	res.redirect(303, "/contests/" + cid);
+});
 contests.get("/contests/:cid", (req, res) => {
 	const e = visibleEvent(Number(req.params.cid), res),
 		uid = res.locals.g.user?.id ?? 0;
+	const admin = !!res.locals.g.user?.admin;
 	const mine = entryFor(e.id, uid);
 	const now = Math.floor(Date.now() / 1000);
 	const phase = now < e.start ? "before" : now >= e.end ? "after" : "live";
-	const visible =
-		phase === "after" || res.locals.g.user?.admin || (mine && !mine.status && phase === "live");
+	const visible = phase === "after" || admin || (mine && !mine.status && phase === "live");
 	const frozen = phase === "live" && e.freeze > 0 && now >= e.end - e.freeze * 60;
 	const scores = e.rated
 		? all(
@@ -304,10 +379,28 @@ contests.get("/contests/:cid", (req, res) => {
 	}
 	page(res, "contest", {
 		event: e,
-		admin: !!res.locals.g.user?.admin,
+		admin,
 		phase,
 		frozen,
 		awaitingResults: phase === "after" && awaitingResults(e.id),
+		notices:
+			admin || (mine && !mine.status)
+				? all(
+						"SELECT id,position,title,body,created FROM contest_notices WHERE contest=? ORDER BY id DESC",
+						e.id,
+					)
+				: [],
+		questions:
+			admin || (mine && !mine.status)
+				? all(
+						`SELECT q.id,e.name AS team,q.position,q.body,q.created,q.answer,q.answered,q.public_notice AS publicNotice
+				FROM contest_questions q JOIN contest_entries e ON e.id=q.entry
+				WHERE q.contest=? AND (? OR q.entry=?) ORDER BY q.id DESC`,
+						e.id,
+						Number(admin),
+						mine?.id ?? 0,
+					)
+				: [],
 		problemCount:
 			phase === "before" && !visible
 				? 0
@@ -351,13 +444,17 @@ contests.get("/contests/:cid", (req, res) => {
 		}),
 		ratingPending:
 			phase === "after" && !!one("SELECT 1 FROM rated_contests WHERE contest=? AND dirty=1", e.id),
-		jobs: mine
-			? all(
-					`SELECT j.id,p.number AS problem,u.name,j.state,unixepoch(j.created)-? AS elapsedSeconds,json_extract(j.result,'$.verdict') AS verdict,json_extract(j.result,'$.failedCase') AS failedCase,json_extract(j.result,'$.scoring.score') AS score FROM contest_jobs cj JOIN jobs j ON j.id=cj.job JOIN problems p ON p.id=j.problem JOIN users u ON u.id=j.user
-			WHERE cj.entry=? AND j.kind='submit' ORDER BY j.id DESC`,
-					e.start,
-					mine.id,
-				)
-			: [],
+		jobs:
+			admin || mine
+				? all(
+						`SELECT j.id,p.number AS problem,u.name,j.state,unixepoch(j.created)-? AS elapsedSeconds,json_extract(j.result,'$.verdict') AS verdict,json_extract(j.result,'$.failedCase') AS failedCase,json_extract(j.result,'$.scoring.score') AS score FROM contest_jobs cj JOIN jobs j ON j.id=cj.job JOIN problems p ON p.id=j.problem JOIN users u ON u.id=j.user
+			JOIN contest_entries entry ON entry.id=cj.entry
+			WHERE entry.contest=? AND (? OR cj.entry=?) AND j.kind='submit' ORDER BY j.id DESC`,
+						e.start,
+						e.id,
+						Number(admin),
+						mine?.id ?? 0,
+					)
+				: [],
 	});
 });

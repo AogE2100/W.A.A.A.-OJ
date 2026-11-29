@@ -47,6 +47,7 @@ export const secret = tx(() => {
 			ALTER TABLE problems ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
 			UPDATE problems SET number=id WHERE published IS NOT NULL OR id IN (SELECT problem FROM contest_problems)`);
 	}
+	db.exec(readFileSync(new URL("contest-messages.sql", import.meta.url), "utf8"));
 	db.exec(readFileSync(new URL("problem-numbering.sql", import.meta.url), "utf8"));
 
 	if (!one("SELECT 1 FROM settings"))

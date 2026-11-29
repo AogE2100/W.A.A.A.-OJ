@@ -9,6 +9,7 @@ const home = mkdtempSync(path.join(tmpdir(), "waaa-announcements-"));
 process.env.OJ_HOME = home;
 const { app } = await import("../server/web.ts");
 const { db, run, passwordHash } = await import("../server/store.ts");
+run("INSERT INTO announcements(title,body) VALUES('场地通知','本次训练在机房举行。')");
 const password = "announcement-test";
 for (const [name, admin] of [
 	["admin", 1],
@@ -36,9 +37,18 @@ try {
 	await admin.getByRole("alert").waitFor();
 	await admin.getByLabel("正文", { exact: true }).fill("请在九点前完成报名。");
 	await admin.getByRole("button", { name: "发布", exact: true }).click();
-	await admin.getByText("周末训练安排").click();
+	await admin.getByRole("link", { name: "周末训练安排" }).click();
 	await reader.goto("/");
-	await reader.getByText("周末训练安排").click();
+	await reader.getByRole("link", { name: "周末训练安排" }).click();
+	await reader.getByRole("heading", { name: "周末训练安排" }).waitFor();
+	const permalink = reader.url();
+	await reader.reload();
+	await reader.getByText("请在九点前完成报名。").waitFor();
+	await reader.getByRole("link", { name: "返回首页公告" }).click();
+	await reader.getByRole("link", { name: "场地通知" }).click();
+	await reader.getByText("本次训练在机房举行。").waitFor();
+	assert.notEqual(reader.url(), permalink);
+	await reader.goto(permalink);
 	await reader.getByText("请在九点前完成报名。").waitFor();
 	const api = reader.request;
 	const session = async () => await (await api.get("/api/")).json();
@@ -61,14 +71,17 @@ try {
 			);
 		assert.deepEqual(
 			(await session()).data.announcements.items.map((a: { title: string }) => a.title),
-			["周末训练安排"],
+			["周末训练安排", "场地通知"],
 		);
 	}
 	await admin.getByText("删除公告", { exact: true }).click();
 	await admin.getByRole("button", { name: "确认删除" }).click();
-	await admin.getByText("暂无已发布的公告。").waitFor();
-	await reader.reload();
-	await reader.getByText("暂无已发布的公告。").waitFor();
+	await admin.getByRole("link", { name: "场地通知" }).waitFor();
+	assert.equal(await admin.getByRole("link", { name: "周末训练安排" }).count(), 0);
+	assert.equal((await api.get("/api/announcements/" + id)).status(), 404);
+	await reader.goto("/");
+	await reader.getByRole("link", { name: "场地通知" }).click();
+	await reader.getByText("本次训练在机房举行。").waitFor();
 	console.log("公告发布、读取、无效输入恢复、权限与删除通过");
 } finally {
 	await browser.close();

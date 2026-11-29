@@ -36,6 +36,7 @@ import {
 } from "./store.ts";
 import { archive, bounded, decode, edit, key, namedSources, pointNumber } from "./data.ts";
 
+import { loginRequiredPath } from "../shared/account.ts";
 import { stagedDraft, stageEdit, commitDraft } from "./studio.ts";
 import { receiveAnswers } from "./answers.ts";
 
@@ -261,7 +262,7 @@ routes.post("/options/password", (req, res) => {
 	)
 		reject("密码已更改，请重新登录", 409);
 	req.session = null;
-	res.redirect(303, "/account/login");
+	res.redirect(303, loginRequiredPath);
 });
 routes.post("/options/invites", (req, res) => {
 	const uid = logged(res);
@@ -323,6 +324,12 @@ function submissionHistory(uid: number, limit = -1) {
 		limit,
 	);
 }
+routes.get("/announcements/:id", (req, res) => {
+	const announcement =
+		one("SELECT id,title,body,published FROM announcements WHERE id=?", req.params.id) ??
+		reject("公告不存在或已删除", 404);
+	page(res, "announcement", announcement);
+});
 routes.post("/announcements", (req, res) => {
 	if (!res.locals.g.user?.admin) reject("仅管理员可以管理公告", 403);
 	const { action, id } = req.body;
@@ -349,7 +356,7 @@ routes.get("/", (req, res) => {
 	page(res, "home", {
 		announcements: {
 			items: all(
-				"SELECT id,title,body,published FROM announcements ORDER BY published DESC,id DESC LIMIT ? OFFSET ?",
+				"SELECT id,title,published FROM announcements ORDER BY published DESC,id DESC LIMIT ? OFFSET ?",
 				perPage,
 				(current - 1) * perPage,
 			),
@@ -458,7 +465,11 @@ routes.get("/problems", (req, res) => {
 routes.all("/account/:mode", (req, res) => {
 	const mode = req.params.mode;
 	if (!["login", "register", "logout"].includes(String(mode))) reject("无此操作", 404);
-	if (req.method === "GET") return page(res, "account", { mode });
+	if (req.method === "GET")
+		return page(res, "account", {
+			mode,
+			loginRequired: mode === "login" && req.query.reason === "required",
+		});
 	if (req.method !== "POST") reject("方法无效", 405);
 	if (mode === "logout") {
 		req.session = null;
@@ -498,6 +509,7 @@ routes.all("/account/:mode", (req, res) => {
 	res.redirect(303, destination);
 });
 routes.all("/admin", (req, res) => {
+	logged(res);
 	if (!res.locals.g.user?.admin) reject("需要管理员权限", 403);
 	if (req.method === "GET")
 		return page(res, "admin", {
@@ -653,7 +665,7 @@ routes.post(
 				const output = uploads.output_file?.[0];
 				if ([input, output].some((f) => f && f.size > 8 * 1024 ** 3)) reject("单个文件超过 8 GiB");
 				d.cases[id] = {
-					source: "upload",
+					source: req.body.source === "manual" ? "manual" : "upload",
 					inFile: pid + "/" + input.filename,
 					inBytes: input.size,
 					...(output && { outFile: pid + "/" + output.filename, outBytes: output.size }),
@@ -811,6 +823,7 @@ routes.post("/p/:pid/access", (req, res) => {
 routes.get(["/p/:pid", "/p/:pid/submit"], (req, res) => {
 	const p = problem(publicProblemId(req.params.pid), res);
 	const submitting = req.path.replace(/\/$/, "").endsWith("/submit");
+	if (submitting) logged(res);
 	const contest = contestAccess(req.query.contest, Number(p.id), res, submitting);
 	if (contest) p.published = contest.version;
 	if (!p.published) reject("题目未发布", 404);
@@ -824,7 +837,6 @@ routes.get(["/p/:pid", "/p/:pid/submit"], (req, res) => {
 		canSubmit: contest?.canSubmit,
 	};
 	if (submitting) {
-		logged(res);
 		if (req.query.version !== undefined && req.query.version !== String(p.published))
 			reject("题目已更新，请返回题目刷新后再提交", 409);
 		const lang = req.query.lang === "en" || req.query.lang === "zh" ? req.query.lang : "";
@@ -1056,7 +1068,10 @@ routes.get("/jobs/:jid", (req, res) => {
 		j.id,
 	);
 	if (j.kind === "verify" || j.kind === "trial") problem(Number(j.problem), res, true);
-	else if (j.user !== uid && !(j.kind === "submit" && participation?.member))
+	else if (
+		j.user !== uid &&
+		!(j.kind === "submit" && participation && (participation.member || res.locals.g.user.admin))
+	)
 		reject("只能查看自己的提交", 403);
 	const { result, ...job } = j;
 	const raw = JSON.parse(String(result ?? "{}"));
@@ -1115,9 +1130,10 @@ routes.get("/jobs/:jid/data", (req, res) => {
 routes.get("/history", (_req, res) => page(res, "history", { jobs: submissionHistory(logged(res)) }));
 app.use("/api", routes);
 app.use(routes);
-app.use((err: Error, _req: Request, res: Response, next: NextFunction) => {
+app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
 	if (res.headersSent) return next(err);
 	const status = err instanceof ProblemError ? err.status : err instanceof multer.MulterError ? 400 : 500;
+	if (status === 401 && !req.path.startsWith("/api/")) return res.redirect(303, loginRequiredPath);
 	if (status === 500) console.error(err);
 	res.status(status)
 		.type("text")

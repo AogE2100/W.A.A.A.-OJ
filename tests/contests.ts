@@ -100,7 +100,9 @@ try {
 	const insider = await register("内部用户", invite, 0);
 	assert.equal((await insider.get("problems")).total, 1);
 	assert.equal((await outsider.get("problems")).items.length, 0);
-	for (const route of ["history", "studio", "help", "admin"]) await outsider.get(route, "denied");
+	for (const route of ["history", "studio", "admin"]) await outsider.get(route, "denied");
+	await outsider.get("help");
+	await guest.get("help");
 	assert.equal((await guest.get("")).problems.length, 0);
 	assert.deepEqual(
 		(await insider.get("")).problems.map((p: { id: number }) => p.id),

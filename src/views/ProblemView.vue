@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import AppSelect from "../components/AppSelect.vue";
+import { loginRequiredPath } from "../../shared/account.ts";
 import { verdictClass, verdictLabel } from "../verdict.ts";
 import { submissionClock, submissionDate } from "../submission-time.ts";
 import { computed } from "vue";
@@ -73,8 +75,8 @@ function paragraphs(text: string) {
 				<section v-if="t[key]">
 					<h2 v-if="key === 'background'">{{ english ? "Background" : "题目背景" }}</h2>
 					<h2 v-if="key === 'body' && t.background">{{ english ? "Description" : "题目描述" }}</h2>
-					<h2 v-if="key === 'input'">{{ english ? "Input" : "输入" }}</h2>
-					<h2 v-if="key === 'output'">{{ english ? "Output" : "输出" }}</h2>
+					<h2 v-if="key === 'input'">{{ english ? "Input Format" : "输入格式" }}</h2>
+					<h2 v-if="key === 'output'">{{ english ? "Output Format" : "输出格式" }}</h2>
 					<p v-for="(line, i) in paragraphs(t[key])" :key="i">{{ line }}</p>
 				</section>
 			</template>
@@ -85,7 +87,7 @@ function paragraphs(text: string) {
 				:number="d.samples.length > 1 ? index + 1 : undefined"
 			/>
 			<section v-if="t.explanation">
-				<h2>{{ english ? "Note" : "说明" }}</h2>
+				<h2>{{ english ? "Sample Explanation" : "样例说明" }}</h2>
 				<p v-for="(line, i) in paragraphs(t.explanation)" :key="i">{{ line }}</p>
 			</section>
 			<section v-if="t.attachments || d.publicFiles?.length">
@@ -148,7 +150,7 @@ function paragraphs(text: string) {
 			</section>
 			<section class="sheet">
 				<h2>本题最近提交</h2>
-				<p v-if="!logged"><a href="/account/login">登录</a>后可查看自己的提交。</p>
+				<p v-if="!logged"><a :href="loginRequiredPath">登录</a>后可查看自己的提交。</p>
 				<p v-else-if="!recent?.length" class="muted">你还没有提交过这道题。</p>
 				<ul v-else>
 					<li v-for="j in recent" :key="j.id">
@@ -172,14 +174,16 @@ function paragraphs(text: string) {
 				<h2 id="problem-access-heading">题目开放范围</h2>
 				<p v-if="info.accessLocked">赛题开放范围由对外比赛统一决定，赛后可调整。</p>
 				<Form v-else :target="'/p/' + p.id + '/access'" inline-feedback class="problem-access-form">
-					<select
-						aria-labelledby="problem-access-heading"
+					<AppSelect
+						label="题目开放范围"
+						hide-label
 						name="externalOpen"
-						:value="info.externalOpen ? '1' : '0'"
-					>
-						<option value="0">仅内部成员</option>
-						<option value="1">对外开放</option>
-					</select>
+						:default-value="info.externalOpen ? '1' : '0'"
+						:options="[
+							{ value: '0', label: '仅内部成员' },
+							{ value: '1', label: '对外开放' },
+						]"
+					/>
 					<button>保存范围</button>
 				</Form>
 			</section>

@@ -1,15 +1,19 @@
 <script setup lang="ts">
+import AppSelect from "./AppSelect.vue";
 const sampleMode = defineModel<string>("mode", { required: true });
 const countHeader = defineModel<boolean>("header", { required: true });
 const groupRows = defineModel<string>("groups", { required: true });
 </script>
 <template>
-	<label
-		>样例左侧编号<select v-model="sampleMode" name="sample_mode">
-			<option value="lines">行号</option>
-			<option value="groups">测试组号</option>
-		</select></label
-	>
+	<AppSelect
+		label="样例左侧编号"
+		name="sample_mode"
+		v-model="sampleMode"
+		:options="[
+			{ value: 'lines', label: '行号' },
+			{ value: 'groups', label: '测试组号' },
+		]"
+	/>
 	<fieldset v-if="sampleMode === 'groups'">
 		<legend>多组样例</legend>
 		<label

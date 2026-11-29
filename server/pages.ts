@@ -9,7 +9,7 @@ export function page(res: Response, name: string, data: object) {
 	return res.sendFile(path.join(dist, "index.html"));
 }
 export function logged(res: Response): number {
-	return res.locals.g.user?.id ?? reject("请先登录", 403);
+	return res.locals.g.user?.id ?? reject("请先登录", 401);
 }
 
 export function externalViewer(res: Response): boolean {

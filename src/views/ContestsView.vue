@@ -1,11 +1,26 @@
 <script setup lang="ts">
+import { loginRequiredPath } from "../../shared/account.ts";
 import { computed, ref } from "vue";
-import ContestProblemPicker from "../components/ContestProblemPicker.vue";
+import { useRoute } from "vue-router";
+import StandingsCell from "../components/StandingsCell.vue";
+import AppSelect from "../components/AppSelect.vue";
+import ContestMessages from "../components/ContestMessages.vue";
+import ProblemPicker from "../components/ProblemPicker.vue";
 import Form from "../components/ActionForm.vue";
 import type { Pages } from "../types/page.ts";
 import { verdictClass, verdictLabel } from "../verdict.ts";
 const props = defineProps<{ catalog?: Pages["contests"]; detail?: Pages["contest"]; logged: boolean }>();
+const route = useRoute();
+const activeTab = computed(() => {
+	if (route.hash === "#submissions") return "submissions";
+	if (route.hash === "#standings") return "standings";
+	return "overview";
+});
+const registrationMode = ref<"individual" | "team">("individual");
 const team = ref("");
+const teamOptions = computed(() =>
+	(props.detail?.teams ?? []).map((t) => ({ value: String(t.id), label: t.name })),
+);
 const externalOpen = ref(false);
 const selectedTeam = computed(() => props.detail?.teams.find((t) => String(t.id) === team.value));
 function phase(start: number, end: number, now: number) {
@@ -28,16 +43,40 @@ function letter(position: number): string {
 }
 const signedRating = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0, signDisplay: "exceptZero" });
 const phaseName = { before: "报名中", live: "进行中", after: "已结束" };
-function cellText(cell: Pages["contest"]["standings"][number]["cells"][number] | undefined) {
-	if (!cell) return "—";
-	if (cell.minute !== null) return (cell.wrong ? "+" + cell.wrong : "+") + " · " + cell.minute;
-	if (cell.pending) return "?" + (cell.wrong + cell.pending);
-	return cell.wrong ? "−" + cell.wrong : "—";
-}
 </script>
 <template>
 	<header class="page-heading"><h1>{{ detail?.event.name ?? "比赛" }}</h1></header>
 	<template v-if="catalog">
+		<details v-if="catalog.admin" class="sheet activity-section">
+			<summary>创建比赛</summary>
+			<Form inline-feedback>
+				<label>比赛名称<input required name="name" maxlength="100" /></label>
+				<label><input type="checkbox" v-model="externalOpen" /> 对外开放</label>
+				<input type="hidden" name="externalOpen" :value="externalOpen ? '1' : '0'" />
+				<label><input type="checkbox" name="moderated" value="1" /> 需要报名审核</label>
+				<label><input type="checkbox" name="rated" value="1" checked /> 计入 Rating</label>
+				<div class="activity-times">
+					<label>开始时间<input type="datetime-local" v-model="start" required /></label>
+					<label>结束时间<input type="datetime-local" v-model="end" required /></label>
+				</div>
+				<input type="hidden" name="starts" :value="unix(start)" /><input
+					type="hidden"
+					name="ends"
+					:value="unix(end)"
+				/>
+				<label
+					>赛末封榜时长（分钟，0 表示全程公开）<input
+						name="freeze"
+						type="number"
+						min="0"
+						step="1"
+						value="0"
+						required
+				/></label>
+				<ProblemPicker name="studioIds" label="赛题" :choices="catalog.problemChoices" />
+				<button>创建比赛</button>
+			</Form>
+		</details>
 		<section class="sheet table-scroll activity-section">
 			<table v-if="catalog.items.length" class="contest-index">
 				<thead>
@@ -52,10 +91,8 @@ function cellText(cell: Pages["contest"]["standings"][number]["cells"][number] |
 				<tbody>
 					<tr v-for="c in catalog.items" :key="c.id">
 						<td>
-							<a :href="'/contests/' + c.id">{{ c.name }}</a> <small class="muted"
-								>{{ c.externalOpen ? "对外开放" : "内部" }} ·
-								{{ c.rated ? "计分" : "练习" }}</small
-							>
+							<a class="row-link" :href="'/contests/' + c.id">{{ c.name }}</a>
+							<small v-if="!c.rated" class="muted contest-unrated">unrated</small>
 						</td>
 						<td>
 							{{ phase(c.start, c.end, catalog.now) }}
@@ -76,167 +113,135 @@ function cellText(cell: Pages["contest"]["standings"][number]["cells"][number] |
 			</table>
 			<p v-else class="activity-empty">暂无比赛</p>
 		</section>
-		<details v-if="catalog.admin" class="sheet activity-section">
-			<summary>创建比赛</summary>
-			<Form inline-feedback>
-				<label>比赛名称<input required name="name" maxlength="100" /></label>
-				<label
-					><input type="checkbox" v-model="externalOpen" />
-					对外开放（默认仅内部成员，发布后锁定）</label
-				>
-				<input type="hidden" name="externalOpen" :value="externalOpen ? '1' : '0'" />
-				<label
-					><input type="checkbox" name="moderated" value="1" />
-					报名需管理员批准（默认直接报名）</label
-				>
-				<label
-					><input type="checkbox" name="rated" value="1" checked /> 计入 Rating（发布后锁定）</label
-				>
-				<div class="activity-times">
-					<label>开始时间<input type="datetime-local" v-model="start" required /></label>
-					<label>结束时间<input type="datetime-local" v-model="end" required /></label>
-				</div>
-				<input type="hidden" name="starts" :value="unix(start)" /><input
-					type="hidden"
-					name="ends"
-					:value="unix(end)"
-				/>
-				<label
-					>赛末封榜时长（分钟，0 表示全程公开）<input
-						name="freeze"
-						type="number"
-						min="0"
-						step="1"
-						value="0"
-						required
-				/></label>
-				<ContestProblemPicker :choices="catalog.problemChoices" />
-				<button>创建比赛</button>
-			</Form>
-		</details>
 	</template>
 	<template v-if="detail">
 		<p>
 			<a href="/contests">比赛</a> / {{ phaseName[detail.phase] }} · {{ local(detail.event.start) }} 至
-			{{ local(detail.event.end) }}
-		</p>
-		<p>
-			{{ detail.event.externalOpen ? "对外开放比赛" : "内部比赛" }} ·
-			{{ detail.event.rated ? "计分赛" : "练习赛" }}
-		</p>
-		<p>
-			{{ detail.event.moderated ? "报名需管理员批准" : "直接报名" }}
-			<a v-if="detail.admin" :href="'/contests/' + detail.event.id + '/registrations'">报名管理</a>
-		</p>
-		<section v-if="detail.mine" class="sheet activity-section">
-			<h2>我的报名</h2>
-			<p>
-				{{
-					detail.mine.status === "pending"
-						? "待批准"
-						: detail.mine.status === "cancelled"
-							? "已取消"
-							: "已报名"
-				}}
-				· {{ detail.mine.name }} · {{ detail.members.map((m) => m.name).join("、") }}
-			</p>
-		</section>
-		<section v-else-if="detail.phase === 'before'" class="sheet activity-section">
-			<h2>报名</h2>
-			<template v-if="logged"
-				><Form inline-feedback :target="'/contests/' + detail.event.id + '/register'">
-					<label
-						>参赛身份<select name="team" v-model="team">
-							<option value="">个人报名</option>
-							<option v-for="t in detail.teams" :key="t.id" :value="String(t.id)">
-								{{ t.name }} · 团队报名
-							</option>
-						</select></label
-					>
-					<template v-if="selectedTeam"
-						><input
-							type="hidden"
-							name="roster"
-							:value="selectedTeam.members.map((m) => m.id).join(',')"
-						/>
-						<p class="registration-roster">
-							报名后锁定名单 · {{ selectedTeam.members.map((m) => m.name).join("、") }}
-						</p></template
-					>
-					<div class="registration-actions">
-						<button>确认报名</button>
-					</div>
-				</Form></template
-			><a v-else href="/account/login">登录后报名</a>
-		</section>
-		<section v-if="detail.problems.length" class="sheet activity-section">
-			<h2>赛题</h2>
-			<ol type="A">
-				<li v-for="p in detail.problems" :key="p.id" :value="p.position + 1">
-					<a :href="'/p/' + p.id + '?contest=' + detail.event.id">{{ p.title }}</a>
-				</li>
-			</ol>
-		</section>
-		<section class="sheet table-scroll activity-section scoreboard">
-			<h2>ICPC 榜单</h2>
-			<p v-if="detail.awaitingResults" role="status">仍有提交等待判定，排名将自动更新。</p>
-			<p v-else-if="detail.ratingPending" role="status">Rating 等待结算。</p>
-			<p v-if="detail.frozen">已封榜，公开排名显示封榜前的提交。</p>
-			<div
-				v-if="detail.standings.length"
-				class="table-scroll"
-				tabindex="0"
-				role="region"
-				aria-label="ICPC 榜单"
+			<span class="contest-end"
+				>{{ local(detail.event.end)
+				}}<span v-if="!detail.event.rated" class="contest-unrated"> · unrated</span></span
 			>
-				<table>
+		</p>
+		<nav class="chapter-nav" aria-label="比赛详情">
+			<a
+				:href="'/contests/' + detail.event.id"
+				:aria-current="activeTab === 'overview' ? 'page' : undefined"
+				>比赛概览</a
+			>
+			<a
+				:href="'/contests/' + detail.event.id + '#submissions'"
+				:aria-current="activeTab === 'submissions' ? 'page' : undefined"
+				>提交</a
+			>
+			<a
+				:href="'/contests/' + detail.event.id + '#standings'"
+				:aria-current="activeTab === 'standings' ? 'page' : undefined"
+				>榜单</a
+			>
+		</nav>
+		<div v-show="activeTab === 'overview'">
+			<p v-if="detail.phase === 'before' || detail.admin">
+				<template v-if="detail.phase === 'before'">{{
+					detail.event.moderated ? "报名需管理员批准" : "直接报名"
+				}}</template>
+				<a v-if="detail.admin" :href="'/contests/' + detail.event.id + '/registrations'">报名管理</a>
+			</p>
+			<section v-if="detail.phase === 'before' && detail.mine" class="sheet activity-section">
+				<h2>我的报名</h2>
+				<p>
+					{{
+						detail.mine.status === "pending"
+							? "待批准"
+							: detail.mine.status === "cancelled"
+								? "已取消"
+								: "已报名"
+					}}
+					· {{ detail.mine.name }} · {{ detail.members.map((m) => m.name).join("、") }}
+				</p>
+			</section>
+			<section v-else-if="detail.phase === 'before'" class="sheet activity-section">
+				<h2>报名</h2>
+				<template v-if="logged"
+					><Form inline-feedback :target="'/contests/' + detail.event.id + '/register'">
+						<fieldset class="registration-identity">
+							<legend>参赛身份</legend>
+							<div class="identity-options">
+								<label>
+									<input
+										v-model="registrationMode"
+										type="radio"
+										name="mode"
+										value="individual"
+									/>
+									个人报名
+								</label>
+								<label>
+									<input v-model="registrationMode" type="radio" name="mode" value="team" />
+									团队报名
+								</label>
+							</div>
+						</fieldset>
+						<template v-if="registrationMode === 'team'">
+							<AppSelect
+								v-model="team"
+								class="registration-team"
+								name="team"
+								label="选择团队"
+								:options="teamOptions"
+								:placeholder="teamOptions.length ? '请选择团队' : '暂无可代表的团队'"
+								required
+							/>
+							<template v-if="selectedTeam">
+								<input
+									type="hidden"
+									name="roster"
+									:value="selectedTeam.members.map((m) => m.id).join(',')"
+								/>
+								<p class="registration-roster">
+									{{ selectedTeam.members.map((m) => m.name).join("、") }}
+								</p>
+							</template>
+						</template>
+						<div class="registration-actions">
+							<button :disabled="registrationMode === 'team' && !selectedTeam">确认报名</button>
+						</div>
+					</Form></template
+				><a v-else :href="loginRequiredPath">登录后报名</a>
+			</section>
+			<section v-if="detail.problems.length" class="sheet table-scroll activity-section">
+				<h2 id="contest-problems">赛题</h2>
+				<table aria-labelledby="contest-problems" class="contest-problems">
 					<thead>
 						<tr>
-							<th>排名</th>
-							<th>参赛者</th>
-							<th v-if="detail.event.rated">
-								{{ detail.phase === "before" ? "当前 Rating" : "赛前 Rating" }}
-							</th>
-							<th v-if="detail.event.rated && detail.phase === 'after'">Rating 变化</th>
-							<th>通过</th>
-							<th>罚时</th>
-							<th
-								v-for="n in detail.problemCount"
-								:key="n"
-								:title="detail.problems.find((p) => p.position === n - 1)?.title"
-							>
-								{{ letter(n - 1) }}
-							</th>
+							<th scope="col">题号</th>
+							<th scope="col">题目名称</th>
 						</tr>
 					</thead>
 					<tbody>
-						<tr v-for="row in detail.standings" :key="row.entry">
-							<td>{{ row.place }}</td>
-							<th scope="row">{{ row.name }}</th>
-							<td v-if="detail.event.rated">
-								{{ row.rating == null ? "—" : Math.round(row.rating) }}
-							</td>
-							<td v-if="detail.event.rated && detail.phase === 'after'">
-								{{
-									row.delta == null || detail.ratingPending
-										? "—"
-										: signedRating.format(row.delta)
-								}}
-							</td>
-							<td>{{ row.solved }}</td>
-							<td>{{ row.penalty }}</td>
-							<td v-for="n in detail.problemCount" :key="n">
-								{{ cellText(row.cells[n - 1]) }}
+						<tr v-for="p in detail.problems" :key="p.id">
+							<td>{{ letter(p.position) }}</td>
+							<td>
+								<a class="row-link" :href="'/p/' + p.id + '?contest=' + detail.event.id">{{
+									p.title
+								}}</a>
 							</td>
 						</tr>
 					</tbody>
 				</table>
-			</div>
-			<p v-else class="activity-empty">暂无报名记录</p>
-		</section>
-		<section v-if="detail.mine && detail.phase !== 'before'" class="sheet table-scroll activity-section">
+			</section>
+			<ContestMessages
+				v-if="detail.admin || (detail.mine && !detail.mine.status)"
+				:detail="detail"
+				:letter="letter"
+			/>
+		</div>
+		<section v-if="activeTab === 'submissions'" class="sheet table-scroll activity-section">
 			<h2>本场提交</h2>
-			<table v-if="detail.jobs.length">
+			<p v-if="detail.phase === 'before'" class="activity-empty">比赛尚未开始</p>
+			<p v-else-if="!detail.admin && !detail.mine" class="activity-empty">
+				仅裁判和参赛者可查看本场提交
+			</p>
+			<table v-else-if="detail.jobs.length">
 				<thead>
 					<tr>
 						<th>提交编号</th>
@@ -263,5 +268,124 @@ function cellText(cell: Pages["contest"]["standings"][number]["cells"][number] |
 			</table>
 			<p v-else class="activity-empty">暂无提交</p>
 		</section>
+		<section v-if="activeTab === 'standings'" class="sheet table-scroll activity-section scoreboard">
+			<h2>榜单</h2>
+			<p v-if="detail.awaitingResults" role="status">仍有提交等待判定，排名将自动更新。</p>
+			<p v-else-if="detail.ratingPending" role="status">Rating 等待结算。</p>
+			<p v-if="detail.frozen">已封榜，公开排名显示封榜前的提交。</p>
+			<div
+				v-if="detail.standings.length"
+				class="table-scroll"
+				tabindex="0"
+				role="region"
+				aria-label="榜单"
+			>
+				<table>
+					<thead>
+						<tr>
+							<th>排名</th>
+							<th>参赛者</th>
+							<th v-if="detail.event.rated">
+								{{ detail.phase === "before" ? "当前 Rating" : "赛前 Rating" }}
+							</th>
+							<th v-if="detail.event.rated && detail.phase === 'after'">Rating 变化</th>
+							<th class="solved-count">通过</th>
+							<th>罚时</th>
+							<th
+								v-for="n in detail.problemCount"
+								:key="n"
+								:title="detail.problems.find((p) => p.position === n - 1)?.title"
+							>
+								{{ letter(n - 1) }}
+							</th>
+						</tr>
+					</thead>
+					<tbody>
+						<tr v-for="row in detail.standings" :key="row.entry">
+							<td>{{ row.place }}</td>
+							<th scope="row">{{ row.name }}</th>
+							<td v-if="detail.event.rated">
+								{{ row.rating == null ? "—" : Math.round(row.rating) }}
+							</td>
+							<td v-if="detail.event.rated && detail.phase === 'after'">
+								{{
+									row.delta == null || detail.ratingPending
+										? "—"
+										: signedRating.format(row.delta)
+								}}
+							</td>
+							<td class="solved-count">{{ row.solved }}</td>
+							<td>{{ row.penalty }}</td>
+							<StandingsCell
+								v-for="n in detail.problemCount"
+								:key="n"
+								:cell="row.cells[n - 1]"
+							/>
+						</tr>
+					</tbody>
+				</table>
+			</div>
+			<p v-else class="activity-empty">暂无报名记录</p>
+		</section>
 	</template>
 </template>
+
+<style scoped>
+.registration-team {
+	max-width: 24rem;
+}
+.registration-identity {
+	border: 0;
+	margin: 12px 0 16px;
+	padding: 0;
+}
+.registration-identity legend {
+	padding: 0;
+	background: transparent;
+	color: var(--muted);
+	font-size: 0.875rem;
+}
+.identity-options {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 6px;
+}
+.identity-options label {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	max-width: 100%;
+	min-height: 40px;
+	margin: 0;
+	padding: 6px 14px;
+	border: 1px solid var(--control-border);
+	border-radius: 2px;
+	overflow-wrap: anywhere;
+	cursor: pointer;
+}
+.identity-options label:hover,
+.identity-options label:has(:checked) {
+	border-color: var(--ink);
+}
+.identity-options input[type="radio"] {
+	flex: none;
+	width: 1em;
+	height: 1em;
+	margin: 0;
+	padding: 0;
+	accent-color: var(--ink);
+}
+small.contest-unrated {
+	font-size: 0.9375em;
+}
+.contest-end {
+	white-space: nowrap;
+}
+.contest-end .contest-unrated {
+	font-size: 1.0625em;
+}
+.contest-problems th:first-child {
+	width: 6em;
+}
+</style>

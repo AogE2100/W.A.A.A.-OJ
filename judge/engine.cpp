@@ -69,9 +69,9 @@ Language contestant_language(const std::string& id) {
 	const std::string suffix = std::string("@") + author_profile;
 	if (id.size() > suffix.size() && id.compare(id.size() - suffix.size(), suffix.size(), suffix) == 0) {
 		auto variant = id.substr(0, id.size() - suffix.size());
-		if (variant == "cpp14" || variant == "cpp17") {
+		if (variant == "cpp14" || variant == "cpp17" || variant == "cpp23") {
 			auto lang = author_language("cpp");
-			lang.compile[1] = variant == "cpp14" ? "-std=gnu++14" : "-std=gnu++17";
+			lang.compile[1] = "-std=gnu++" + variant.substr(3);
 			return lang;
 		}
 		if (variant == "java17") {

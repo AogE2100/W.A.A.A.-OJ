@@ -9,6 +9,7 @@
 | 跨区编辑、退出保存、冲突、验题回滚、报告绑定及报名操作          | `vp run test:studio`                                   | 先执行 `vp build` 并安装 Chromium；用临时 SQLite 及测试报告验证事务 |
 | 非法输入、错解意外 AC、冻结正式版本、真实提交、多语言和文件提交 | `vp run acceptance`                                    | Linux、原生 worker、固定工具链、isolate                             |
 | 从网页注册、出题、复制双语样例到真实提交                        | `vp run browser`                                       | 上述真实评测环境、生产前端和 Chromium                               |
+| 比赛公告、队内答复、公开澄清、自动提醒与提问权限                | `node tests/contest-messages.ts`                       | 先执行 `vp build` 并安装 Chromium，使用临时 SQLite                  |
 | 报名、题单可见性、比赛锁题、封榜、Rating 与重评                 | `node tests/contests.ts`                               | Linux、Playwright 请求客户端、真实 worker                           |
 | 引擎、运行限制、评分、重放及过期清理                            | `python3 judge/test_native.py judge/build/catsilicide` | Linux 原生环境及 Python 3 测试驱动                                  |
 | 三人两题赛、断线接管、冷备份恢复后重新提交                      | `vp run test:recovery`                                 | Linux 原生环境及 tar                                                |

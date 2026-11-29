@@ -111,23 +111,25 @@ if (process.argv.includes("--serve")) {
 		}
 		await section("出题程序");
 		for (const [role, key, file] of [
-			["main", "main", "main.cpp"],
-			["validator", "validator", "validator.cpp"],
-			["WA", "misses-zero", "misses-zero.cpp"],
-			["AC", "other", "alternative.cpp"],
-			["generator", "gen", "generator.cpp"],
+			["主标程", "main", "main.cpp"],
+			["输入校验器", "validator", "validator.cpp"],
+			["预期错误解", "misses-zero", "misses-zero.cpp"],
+			["其他正确解", "other", "alternative.cpp"],
+			["生成器", "gen", "generator.cpp"],
 		]) {
-			await form("program").locator("[name=role]").selectOption(role);
+			await form("program").getByRole("combobox", { name: "用途" }).click();
+			await page.getByRole("option", { name: role, exact: true }).click();
 			await form("program").locator("[name=key]").fill(key);
 			await form("program")
 				.locator("[name=cpp]")
 				.setInputFiles("example/" + file);
 			await Promise.all([
 				page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes("/program")),
-				form("program").locator("button").click(),
+				form("program").getByRole("button", { name: "加入程序列表" }).click(),
 			]);
 		}
-		await form("program").locator("[name=role]").selectOption("AC");
+		await form("program").getByRole("combobox", { name: "用途" }).click();
+		await page.getByRole("option", { name: "其他正确解", exact: true }).click();
 		await form("program").locator("[name=key]").fill("split");
 		await page.getByLabel("按文件名上传参考解").check();
 		await form("program")
@@ -181,10 +183,11 @@ if (process.argv.includes("--serve")) {
 		await section("测试数据");
 		await page.getByRole("button", { name: "生成测试点", exact: true }).click();
 		await form("generate").locator("[name=key]").fill("2");
-		await form("generate").locator("[name=generator]").selectOption("gen");
+		await form("generate").getByRole("combobox", { name: "生成器" }).click();
+		await page.getByRole("option", { name: "gen", exact: true }).click();
 		await form("generate").locator("[name=args]").fill('["0"]');
 		await form("generate").locator("[name=seed]").fill("42");
-		await form("generate").locator("button").click();
+		await form("generate").getByRole("button", { name: "加入生成计划" }).click();
 		await verify(true);
 		await form("publish").locator("button").click();
 		await page.waitForURL(/\/p\/\d+$/);
@@ -244,7 +247,8 @@ if (process.argv.includes("--serve")) {
 		await player.getByText("AC", { exact: true }).first().waitFor({ timeout: 120000 });
 		await player.goto(published);
 		await player.getByRole("link", { name: "提交代码" }).click();
-		await player.getByLabel("提交方式").selectOption("files");
+		await player.getByRole("combobox", { name: "提交方式" }).click();
+		await player.getByRole("option", { name: "按文件名上传", exact: false }).click();
 		await player.locator("input[name=sources]").setInputFiles([
 			{
 				name: "main.cpp",

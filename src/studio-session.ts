@@ -19,13 +19,13 @@ export function useStudioSession(
 	props: Pages["studio"],
 	samples: () => Record<string, string>[],
 	reset: (action: string) => void,
+	showNotice: (message: string) => void,
 ) {
 	const root = ref<HTMLElement>();
 	const d = shallowRef(props.d);
 	const stage = ref("");
 	const trialReport = ref("");
 	const busy = ref(false);
-	const error = ref("");
 	const touched = ref(false);
 	const csrf = inject<ComputedRef<string>>("csrf")!;
 	const baseline = new WeakMap<HTMLFormElement, string>();
@@ -70,6 +70,15 @@ export function useStudioSession(
 		const headers: Record<string, string> = {};
 		if (url.pathname.endsWith("/points")) {
 			headers["X-CSRF-Token"] = csrf.value;
+			if (data.get("action") === "manual") {
+				const input = data.get("input_text") ?? "";
+				const output = data.get("output_text") ?? "";
+				data.set("input_file", new Blob([input]), "point.in");
+				if (output !== "") data.set("output_file", new Blob([output]), "point.out");
+				data.delete("input_text");
+				data.delete("output_text");
+				data.set("source", "manual");
+			}
 			data.delete("action");
 			data.delete("token");
 		} else data.set("token", csrf.value);
@@ -92,7 +101,7 @@ export function useStudioSession(
 			return;
 		}
 		busy.value = true;
-		error.value = "";
+		showNotice("");
 		try {
 			const edited = changed();
 			const sampleOps = samples();
@@ -128,7 +137,7 @@ export function useStudioSession(
 			if (onSaved) onSaved();
 			else void go(result.destination);
 		} catch (e) {
-			error.value = e instanceof Error ? e.message : "保存失败，请重试";
+			showNotice(e instanceof Error ? e.message : "保存失败，请重试");
 			busy.value = false;
 		}
 	}
@@ -157,11 +166,11 @@ export function useStudioSession(
 			return;
 		}
 		if (kind === "publish" && dirty.value) {
-			error.value = "草稿有修改，请先验题";
+			showNotice("草稿有修改，请先验题");
 			return;
 		}
 		busy.value = true;
-		error.value = "";
+		showNotice("");
 		try {
 			if (kind !== "publish") stagingNavigation = {};
 			const editedBefore = new Set(changed());
@@ -179,12 +188,13 @@ export function useStudioSession(
 				if (!editedBefore.has(current)) baseline.set(current, signature(current));
 			refresh();
 		} catch (e) {
-			error.value = e instanceof Error ? e.message : "操作失败，请重试";
+			stagingNavigation = undefined;
+			showNotice(e instanceof Error ? e.message : "操作失败，请重试");
 		} finally {
 			if (!leaving) busy.value = false;
 			const href = stagingNavigation?.href;
 			stagingNavigation = undefined;
-			if (href && !error.value) await finish("commit", () => void go(href, true));
+			if (href) await finish("commit", () => void go(href, true));
 		}
 	}
 	function navigate(event: MouseEvent) {
@@ -243,5 +253,5 @@ export function useStudioSession(
 		window.removeEventListener("beforeunload", unload);
 		window.removeEventListener("pageshow", restored);
 	});
-	return { root, d, stage, trialReport, busy, error, dirty, submit, refreshAfterRender, editInput };
+	return { root, d, stage, trialReport, busy, dirty, submit, refreshAfterRender, editInput };
 }

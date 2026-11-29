@@ -1,23 +1,19 @@
 <script setup lang="ts">
+import AppSelect from "../components/AppSelect.vue";
 import { navigate } from "../router.ts";
 import type { Pages } from "../types/page.ts";
 import { computed, inject, ref, type ComputedRef } from "vue";
-import { submissionLanguages } from "../../shared/problem.ts";
+import { problemLanguages, submissionLanguages } from "../../shared/problem.ts";
 import SourceFiles from "../components/SourceFiles.vue";
 import Form from "../components/ActionForm.vue";
 const props = defineProps<Pages["submit"]>();
 const contestQuery = computed(() => (props.p.contest ? "?contest=" + props.p.contest : ""));
-const groups = computed(() =>
-	[
-		{
-			label: "世界总决赛版本",
-			options: props.languages.filter((id) => submissionLanguages[id].tier === "primary"),
-		},
-		{
-			label: "其他可选版本",
-			options: props.languages.filter((id) => submissionLanguages[id].tier === "extra"),
-		},
-	].filter((group) => group.options.length),
+const languageOptions = computed(() =>
+	Object.keys(problemLanguages).flatMap((family) =>
+		props.languages
+			.filter((id) => submissionLanguages[id].family === family)
+			.map((value) => ({ value, label: submissionLanguages[value].label })),
+	),
 );
 const csrf = inject<ComputedRef<string | undefined>>("csrf");
 const method = ref<"editor" | "files">("editor");
@@ -46,6 +42,11 @@ const source = ref("");
 const loading = ref(false);
 const fileError = ref("");
 let selection = 0;
+function resetSourceSelection() {
+	fileError.value = "";
+	selection++;
+	loading.value = false;
+}
 async function loadSource(event: Event) {
 	const file = (event.target as HTMLInputElement).files?.[0];
 	const selected = ++selection;
@@ -91,28 +92,16 @@ async function loadSource(event: Event) {
 		</form>
 		<Form inline-feedback v-else :target="'/p/' + p.id + contestQuery" enctype="multipart/form-data">
 			<input type="hidden" name="version" :value="p.published" />
-			<label
-				>提交语言<select name="language">
-					<optgroup v-for="group in groups" :key="group.label" :label="group.label">
-						<option v-for="id in group.options" :key="id" :value="id">
-							{{ submissionLanguages[id].label }}
-						</option>
-					</optgroup>
-				</select></label
-			>
-			<label
-				>提交方式<select
-					v-model="method"
-					@change="
-						fileError = '';
-						selection++;
-						loading = false;
-					"
-				>
-					<option value="editor">编辑单份源码</option>
-					<option value="files">按文件名上传（1–10 个）</option>
-				</select></label
-			>
+			<AppSelect label="提交语言" name="language" :options="languageOptions" />
+			<AppSelect
+				label="提交方式"
+				v-model="method"
+				@update:model-value="resetSourceSelection"
+				:options="[
+					{ value: 'editor', label: '编辑单份源码' },
+					{ value: 'files', label: '按文件名上传（1–10 个）' },
+				]"
+			/>
 			<template v-if="method === 'editor'">
 				<label
 					>源代码<textarea

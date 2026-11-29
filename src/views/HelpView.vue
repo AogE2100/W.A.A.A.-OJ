@@ -82,6 +82,7 @@ onMounted(() => {
 	margin: 0;
 }
 .help-body :deep(pre) {
+	tab-size: 4;
 	max-width: 100%;
 	overflow-x: auto;
 }

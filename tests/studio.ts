@@ -76,6 +76,7 @@ try {
 	await page.goto(base + "/p/1000");
 	await page.getByRole("heading", { name: "旧题", exact: true }).waitFor();
 	assert.equal(await page.getByRole("heading", { name: "题目背景" }).count(), 0);
+	assert.equal(await page.getByRole("heading", { name: "样例说明" }).count(), 0);
 	const submitOld = async () =>
 		Number(
 			(await post("/p/1000", { version: 21, code: "int main(){}" }, 303))
@@ -93,7 +94,15 @@ try {
 	);
 	const second = {
 		...old,
-		zh: { title: "新题", background: "运动会即将开始。" },
+		zh: {
+			title: "新题",
+			background: "运动会即将开始。",
+			body: "计算两名队员的总用时。",
+			input: "两个整数，分别表示两名队员的用时。",
+			output: "输出总用时。",
+			explanation: "两名队员各用时一分钟，总用时为两分钟。",
+		},
+		samples: [{ input: "1 1", output: "2" }],
 		time: 4,
 		checker: { kind: "yesno" },
 		cases: { "1": { source: "upload", in: "second input", out: "second answer" } },
@@ -115,6 +124,9 @@ try {
 	await page.reload();
 	await page.getByRole("heading", { name: "题目背景" }).waitFor();
 	await page.getByText("运动会即将开始。", { exact: true }).waitFor();
+	for (const name of ["题目描述", "输入格式", "输出格式", "样例输入", "样例输出", "样例说明"])
+		await page.getByRole("heading", { name, exact: true }).waitFor();
+	await page.getByText(second.zh.explanation, { exact: true }).waitFor();
 	assert.equal(problem.d.time, 4);
 	const newJob = Number(
 		(await post("/p/1000", { version: published, code: "int main(){}" }, 303))
@@ -172,11 +184,17 @@ try {
 	await page.getByRole("button", { name: "编辑", exact: true }).click();
 	await page.getByLabel("公共样例输出").fill("four");
 	await section("检查器");
-	await field("checker").selectOption("yesno");
+	await page.getByRole("combobox", { name: "答案检查方式" }).click();
+	await page.getByRole("option", { name: "YES / NO（忽略大小写）" }).click();
 	await section("出题程序");
 	await page.locator('form:has(input[value="program"]) [name="code"]').fill("int main(){}");
 	await section("测试数据");
 	await page.locator('form:has(input[value="point"]) [name="key"]').fill("2");
+	await page.getByRole("button", { name: "加入测试点" }).click();
+	const banner = page.locator("body > .floating-notice[role=alert]");
+	await banner.filter({ hasText: "请选择输入文件" }).waitFor();
+	assert.equal(await page.locator('input[name="input_file"]:focus').count(), 1);
+	await banner.waitFor({ state: "detached" });
 	await field("input_file").setInputFiles({
 		name: "2.in",
 		mimeType: "text/plain",
@@ -196,7 +214,7 @@ try {
 		await route.fulfill({ status: 503, body: "暂时无法保存" });
 	});
 	await exit();
-	await page.getByRole("alert").waitFor();
+	await banner.filter({ hasText: "暂时无法保存" }).waitFor();
 	assert.equal(draft().rev, 1);
 	assert.equal(contents().zh.title, "旧题");
 	await page.unroute("**/api/studio/1?**");
@@ -339,6 +357,37 @@ try {
 	assert.equal(draft().rev, 6);
 	assert.equal(count(), before + 1);
 	assert.equal(readFileSync(path.join(home, "points", contents().cases["3"].inFile!), "utf8"), "pending");
+	// Write a point in the browser, correct a duplicate number, and save another with no answer.
+	await open();
+	await section("测试数据");
+	await page.getByRole("button", { name: "单点编辑" }).click();
+	const manual = page.locator('form:has(input[value="manual"])');
+	const inputText = "  1 2\n\n3 4  \n";
+	const outputText = "3\n7\n";
+	await manual.getByLabel("测试点编号").fill("3");
+	await manual.getByLabel("输入数据").fill(inputText);
+	await manual.getByLabel("标准输出").fill(outputText);
+	await manual.getByRole("button", { name: "加入测试点" }).click();
+	await page.getByRole("alert").filter({ hasText: "同编号" }).waitFor();
+	assert.equal(await manual.getByLabel("输入数据").inputValue(), inputText);
+	await manual.getByLabel("测试点编号").fill("8");
+	await manual.getByRole("button", { name: "加入测试点" }).click();
+	const manualRow = page
+		.getByRole("row")
+		.filter({ has: page.getByRole("cell", { name: "8", exact: true }) });
+	await manualRow.getByRole("button", { name: "查看" }).click();
+	const previewFiles = page.locator(".program-source pre").filter({ visible: true });
+	await previewFiles.nth(1).waitFor();
+	assert.deepEqual(await previewFiles.allTextContents(), [inputText, outputText]);
+	await manual.getByLabel("测试点编号").fill("9");
+	await manual.getByLabel("输入数据").fill("5\n");
+	await exit();
+	await page.waitForURL(base + "/studio");
+	const points = contents().cases;
+	assert.equal(readFileSync(path.join(home, "points", points["3"].inFile!), "utf8"), "pending");
+	assert.equal(readFileSync(path.join(home, "points", points["8"].outFile!), "utf8"), outputText);
+	assert.equal(readFileSync(path.join(home, "points", points["9"].inFile!), "utf8"), "5\n");
+	assert.equal(points["9"].outFile, undefined);
 	// Use the normal registration and moderation screens with a disposable contest.
 	const now = Math.floor(Date.now() / 1000);
 	const created = await post(

@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { nextTick, ref } from "vue";
 import RatingChart from "../components/RatingChart.vue";
+import StripedCard from "../components/StripedCard.vue";
 import Form from "../components/ActionForm.vue";
 import TeamMembers from "../components/TeamMembers.vue";
 import type { Pages } from "../types/page.ts";
 defineProps<Pages["team"]>();
-const dialog = ref<HTMLDialogElement>();
+const dialog = ref<InstanceType<typeof StripedCard>>();
 const actions = {
 	invite: { title: "邀请队友", submit: "发送邀请" },
 	rename: { title: "更改队名", submit: "保存队名" },
@@ -71,12 +72,12 @@ async function openCard(value: keyof typeof actions) {
 			description="队伍历次计分赛的 Rating 走势"
 		/>
 	</div>
-	<dialog
+	<StripedCard
+		as="dialog"
 		v-if="team.captain === uid && action"
 		@close="action = undefined"
 		ref="dialog"
 		aria-labelledby="team-card-title"
-		class="team-dialog"
 	>
 		<h2 id="team-card-title">{{ actions[action].title }}</h2>
 		<Form inline-feedback :action-name="action">
@@ -92,7 +93,7 @@ async function openCard(value: keyof typeof actions) {
 				<button>{{ actions[action].submit }}</button>
 			</div>
 		</Form>
-	</dialog>
+	</StripedCard>
 </template>
 <style scoped>
 .team-back {
@@ -111,8 +112,7 @@ async function openCard(value: keyof typeof actions) {
 	align-items: flex-start;
 	gap: 16px;
 }
-.roster h2,
-.team-dialog h2 {
+.roster h2 {
 	margin: 0;
 }
 .team-actions,
@@ -124,17 +124,6 @@ async function openCard(value: keyof typeof actions) {
 .team-actions {
 	margin-top: auto;
 	padding-top: 16px;
-}
-.team-dialog {
-	width: min(26rem, calc(100% - 32px));
-	padding: 24px;
-	border: 1px solid var(--line);
-	border-top: 3px solid var(--ink);
-	color: var(--ink);
-	background: var(--paper);
-}
-.team-dialog::backdrop {
-	background: color-mix(in srgb, var(--charcoal) 58%, transparent);
 }
 .dialog-actions {
 	justify-content: flex-end;
