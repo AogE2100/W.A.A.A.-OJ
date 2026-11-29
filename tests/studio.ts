@@ -22,6 +22,8 @@ try {
 	page.setDefaultTimeout(6000);
 	const draft = () => one("SELECT draft,rev,published FROM problems WHERE id=1")!;
 	const contents = () => JSON.parse(String(draft().draft)) as Draft;
+	const workRevision = async () =>
+		(await (await page.request.get(base + "/api/studio/1")).json()).data.p.revision;
 	const count = () => Number(one("SELECT count(*) n FROM jobs WHERE kind='verify'")!.n);
 	const section = (name: string) =>
 		page.getByRole("navigation", { name: "工作台章节" }).getByRole("link", { name, exact: true }).click();
@@ -45,6 +47,7 @@ try {
 	await page.getByLabel("账号", { exact: true }).fill("author");
 	await page.getByLabel("密码").fill("studio-test");
 	await page.getByRole("button", { name: "确认" }).click();
+	await page.waitForURL(base + "/");
 	await open();
 	const token = String((await (await page.request.get(base + "/api/studio/1")).json()).token);
 	async function post(url: string, form: Record<string, string | number>, status: number) {
@@ -70,9 +73,12 @@ try {
 	const first = report(raw);
 	run("INSERT INTO versions(id,problem,rev,data,report) VALUES(21,1,1,?,?)", raw, first);
 	run("UPDATE problems SET published=21 WHERE id=1");
+	await page.goto(base + "/p/1000");
+	await page.getByRole("heading", { name: "旧题", exact: true }).waitFor();
+	assert.equal(await page.getByRole("heading", { name: "题目背景" }).count(), 0);
 	const submitOld = async () =>
 		Number(
-			(await post("/p/1", { version: 21, code: "int main(){}" }, 303))
+			(await post("/p/1000", { version: 21, code: "int main(){}" }, 303))
 				.headers()
 				.location.split("/")
 				.pop(),
@@ -82,12 +88,12 @@ try {
 	run("UPDATE jobs SET state='done',result=? WHERE id=?", JSON.stringify({ verdict: "AC" }), history);
 	await post(
 		"/contests",
-		{ name: "锁版本", starts: 2e9, ends: 2e9 + 7200, freeze: 0, externalOpen: "0", problems: "1" },
+		{ name: "锁版本", starts: 2e9, ends: 2e9 + 7200, freeze: 0, externalOpen: "0", problems: "1000" },
 		303,
 	);
 	const second = {
 		...old,
-		zh: { title: "新题" },
+		zh: { title: "新题", background: "运动会即将开始。" },
 		time: 4,
 		checker: { kind: "yesno" },
 		cases: { "1": { source: "upload", in: "second input", out: "second answer" } },
@@ -104,11 +110,14 @@ try {
 	assert.notEqual(published, 21);
 	await publish(latest, 303);
 	assert.equal(draft().published, published);
-	const problem = (await (await page.request.get(base + "/api/p/1")).json()).data;
+	const problem = (await (await page.request.get(base + "/api/p/1000")).json()).data;
 	assert.equal(problem.t.title, "新题");
+	await page.reload();
+	await page.getByRole("heading", { name: "题目背景" }).waitFor();
+	await page.getByText("运动会即将开始。", { exact: true }).waitFor();
 	assert.equal(problem.d.time, 4);
 	const newJob = Number(
-		(await post("/p/1", { version: published, code: "int main(){}" }, 303))
+		(await post("/p/1000", { version: published, code: "int main(){}" }, 303))
 			.headers()
 			.location.split("/")
 			.pop(),
@@ -142,6 +151,7 @@ try {
 	await open();
 	await section("题面");
 	await field("zh_title").fill("作者草稿");
+	await field("zh_background").fill("校园运动会");
 	await field("attachment").setInputFiles({
 		name: "公开资料.txt",
 		mimeType: "text/plain",
@@ -149,6 +159,7 @@ try {
 	});
 	await page.getByRole("button", { name: "English", exact: true }).click();
 	await field("en_title").fill("English draft");
+	await field("en_background").fill("School sports day");
 	await section("评测配置");
 	await field("passes").fill("3");
 	await section("测试数据");
@@ -196,6 +207,7 @@ try {
 	await page.waitForURL(base + "/problems");
 	assert.equal(draft().rev, 2);
 	assert.equal(count(), 2);
+	assert.equal(await workRevision(), 2);
 	const saved = contents();
 	assert.equal(saved.zh.title, "作者草稿");
 	assert.deepEqual(
@@ -203,6 +215,8 @@ try {
 		["公开资料.txt"],
 	);
 	assert.equal(saved.en.title, "English draft");
+	assert.equal(saved.zh.background, "校园运动会");
+	assert.equal(saved.en.background, "School sports day");
 	assert.equal(saved.passes, 3);
 	assert.equal(saved.checker?.kind, "yesno");
 	assert.equal(saved.programs.main.code, "int main(){}");
@@ -261,7 +275,7 @@ try {
 	await localRow.getByRole("button", { name: "查看" }).click();
 	await page.getByText("local file", { exact: true }).waitFor();
 	assert.equal(contents().cases["7"], undefined);
-	page.on("dialog", (dialog) => dialog.accept());
+	page.once("dialog", (dialog) => dialog.accept());
 	await open();
 	await section("题面");
 	await field("zh_title").fill("新验题快照");
@@ -296,6 +310,7 @@ try {
 	assert.equal(draft().rev, 5);
 	const job = one("SELECT payload,rev FROM jobs WHERE kind='verify' ORDER BY id DESC LIMIT 1")!;
 	assert.equal(job.rev, 5);
+	assert.equal(await workRevision(), before + 1);
 	assert.equal(job.payload, draft().draft);
 	assert.equal(contents().zh.title, "新验题快照");
 	// Leaving while an explicit upload is in flight must wait for the entry and the commit.
@@ -335,7 +350,7 @@ try {
 			freeze: 0,
 			externalOpen: "0",
 			moderated: "1",
-			problems: "1",
+			problems: "1000",
 		},
 		303,
 	);
@@ -361,6 +376,72 @@ try {
 		]);
 		assert.equal(await registration(), status);
 	}
+	// Publish drafts out of creation order. Public routes and studio routes have separate identities.
+	async function createDraft() {
+		const result = await post("/problems", {}, 303);
+		return Number(result.headers().location.split("/").pop());
+	}
+	const discard = await createDraft();
+	const confidential = await createDraft();
+	const library = await createDraft();
+	function passedReport(id: number, title: string) {
+		const d = blank();
+		d.zh.title = title;
+		const snapshot = JSON.stringify(d);
+		run("UPDATE problems SET draft=? WHERE id=?", snapshot, id);
+		return Number(
+			run(
+				"INSERT INTO jobs(kind,problem,user,rev,payload,state,verified) VALUES('verify',?,1,1,?,'done',?)",
+				id,
+				snapshot,
+				snapshot,
+			).lastInsertRowid,
+		);
+	}
+	const verified = passedReport(library, "先发布的题");
+	const publishForm = { action: "publish", rev: 1, report: verified };
+	assert.equal((await post("/studio/" + library, publishForm, 303)).headers().location, "/p/1001");
+	assert.equal((await post("/studio/" + library, publishForm, 303)).headers().location, "/p/1001");
+	await page.goto(base + "/p/1001");
+	await page.getByRole("heading", { name: "先发布的题" }).waitFor();
+	// Public URLs and user-entered list numbers must refer to P1001 even though studio/2 is another draft.
+	const read = async (url: string) => (await (await page.request.get(base + "/api" + url)).json()).data;
+	const collection = await post("/lists", { title: "新发布的题", problems: "P1001" }, 303);
+	assert.equal((await read(collection.headers().location)).problems[0].title, "先发布的题");
+	const { p: released } = await read("/p/1001");
+	const submit = await post("/p/1001", { version: released.published, code: "int main(){}" }, 303);
+	assert.equal((await read(submit.headers().location)).j.problem, 1001);
+	assert.equal((await read("/history")).jobs[0].title, "先发布的题");
+	assert.equal((await read("/history")).jobs[0].problem, 1001);
+	await post("/studio/" + library + "/delete", { rev: 1 }, 409);
+	passedReport(confidential, "锁定的赛题");
+	const locked = await post(
+		"/contests",
+		{
+			name: "锁定新题",
+			starts: now + 600,
+			ends: now + 3600,
+			externalOpen: "0",
+			studioIds: String(confidential),
+		},
+		303,
+	);
+	const contest = locked.headers().location.split("/").pop();
+	await page.goto(base + "/p/1002?contest=" + contest);
+	await page.getByRole("heading", { name: "锁定的赛题" }).waitFor();
+	await post("/studio/" + confidential + "/delete", { rev: 1 }, 409);
+	await post("/studio/" + discard + "/delete", { rev: 0 }, 409);
+	await page.goto(base + "/studio");
+	const remove = page.getByRole("button", { name: "删除草稿" });
+	page.once("dialog", (dialog) => dialog.dismiss());
+	await remove.click();
+	await remove.waitFor();
+	page.once("dialog", (dialog) => dialog.accept());
+	await remove.click();
+	await remove.waitFor({ state: "detached" });
+	assert.equal((await page.request.get(base + "/api/studio/" + discard)).status(), 404);
+	await page.goto(base + "/p/1001");
+	await page.getByRole("heading", { name: "先发布的题" }).waitFor();
 	console.log(
 		"PASS studio exit, cross-editor retention, conflicts, atomic verify and retries, latest report binding and pinned consumers",
 	);

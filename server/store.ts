@@ -27,10 +27,28 @@ export const secret = tx(() => {
 	if (version === 0 && !one("SELECT 1 FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'"))
 		db.exec(readFileSync(new URL("schema.sql", import.meta.url), "utf8"));
 	else if (version !== 1) throw Error("数据库格式不匹配，请将 OJ_HOME 指向本站数据库或空目录");
-	// Add the homepage board to existing format-1 databases as well as fresh installations.
+
+	// DB MIGRATION：删除旧版个人资料表中的博客地址列 user_profiles.blog。
+	if (one("SELECT 1 FROM pragma_table_info('user_profiles') WHERE name='blog'"))
+		db.exec("ALTER TABLE user_profiles DROP COLUMN blog");
+
+	// DB MIGRATION：为已有账号添加头像存储。
+	db.exec(`CREATE TABLE IF NOT EXISTS user_avatars(
+		user INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, image BLOB NOT NULL)`);
+
+	// DB MIGRATION：为缺少首页公告表的数据库创建 announcements 表。
 	db.exec(`CREATE TABLE IF NOT EXISTS announcements(
 		id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL,
 		published INTEGER NOT NULL DEFAULT (unixepoch()))`);
+
+	// DB MIGRATION：保留已发布题目和已锁定赛题的旧题号。其余草稿在首次发布时编号。
+	if (!one("SELECT 1 FROM pragma_table_info('problems') WHERE name='number'")) {
+		db.exec(`ALTER TABLE problems ADD COLUMN number INTEGER;
+			ALTER TABLE problems ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
+			UPDATE problems SET number=id WHERE published IS NOT NULL OR id IN (SELECT problem FROM contest_problems)`);
+	}
+	db.exec(readFileSync(new URL("problem-numbering.sql", import.meta.url), "utf8"));
+
 	if (!one("SELECT 1 FROM settings"))
 		run("INSERT INTO settings VALUES(?)", randomBytes(48).toString("hex"));
 	return String(one("SELECT secret FROM settings")!.secret);
@@ -78,7 +96,7 @@ export const blank = (): Draft => ({
 	programs: {},
 	cases: {},
 });
-export const fields = ["title", "body", "input", "output", "explanation", "attachments"];
+export const fields = ["title", "background", "body", "input", "output", "explanation", "attachments"];
 export function localized(d: Draft, lang: unknown) {
 	const first = d[lang === "en" || lang === "zh" ? lang : d.default];
 	return Object.fromEntries(fields.map((k) => [k, first[k] || d[d.default][k] || ""]));

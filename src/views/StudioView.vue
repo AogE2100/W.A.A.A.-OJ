@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { useRoute } from "vue-router";
 import { useStudioSession } from "../studio-session.ts";
 import { verdictClass, verdictLabel } from "../verdict.ts";
-import { computed, onMounted, onUnmounted, ref, watch, watchEffect } from "vue";
+import { computed, ref, watch, watchEffect } from "vue";
 import type { Pages } from "../types/page.ts";
 import {
 	builtinCheckers,
@@ -91,6 +92,7 @@ const dataMode = ref<keyof typeof dataModes>("point");
 const languages = { zh: "中文", en: "English" };
 const fields = {
 	title: "标题",
+	background: "题目背景（选填）",
 	body: "题目描述",
 	input: "输入格式",
 	output: "输出格式",
@@ -121,17 +123,12 @@ const sections = {
 	cases: "测试数据",
 	verify: "验题与发布",
 };
-function readSection() {
-	const key = location.hash.slice(1);
+const route = useRoute();
+const active = computed(() => {
+	const key = route.hash.slice(1);
 	if (key === "samples") return key;
 	return Object.hasOwn(sections, key) ? (key as keyof typeof sections) : "overview";
-}
-const active = ref(readSection());
-function syncSection() {
-	active.value = readSection();
-}
-onMounted(() => window.addEventListener("hashchange", syncSection));
-onUnmounted(() => window.removeEventListener("hashchange", syncSection));
+});
 const currentReport = computed(() => props.reports.find((report) => report.rev === props.p.rev));
 function reportStatus(report?: Pages["studio"]["reports"][number]) {
 	if (!report) return "尚未验题";
@@ -143,13 +140,18 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 	<p class="crumb"><a href="/studio">出题</a> / 出题工作台</p>
 	<div class="page-title section-bar">
 		<div>
-			<span class="meta">P{{ p.id }} · 草稿 r{{ p.rev }}</span>
+			<span class="meta"
+				>{{ p.number ? "P" + p.number : "未分配题号" }} ·
+				{{ p.revision ? "草稿 r" + p.revision : "草稿" }}</span
+			>
 			<h1>{{ statements[settings.default].title || "未命名题目" }}</h1>
 		</div>
-		<a class="button" href="/studio">退出工作台</a>
-		<a class="button studio-preview" :href="'/studio/' + p.id + '/preview?lang=' + editLanguage">
-			预览
-		</a>
+		<div class="studio-actions">
+			<a class="button" href="/studio">退出工作台</a>
+			<a class="button studio-preview" :href="'/studio/' + p.id + '/preview?lang=' + editLanguage">
+				预览
+			</a>
+		</div>
 	</div>
 	<p v-if="error" role="alert">{{ error }}</p>
 	<p v-if="busy" role="status">正在处理…</p>
@@ -211,7 +213,7 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 					</div>
 					<aside class="work-side release-summary">
 						<h2>验题与发布</h2>
-						<p class="meta">当前修订 r{{ p.rev }}</p>
+						<p class="meta">{{ p.revision ? "最近验题修订 r" + p.revision : "尚无验题修订" }}</p>
 						<strong :class="verdictClass(currentReport?.verdict)">{{
 							reportStatus(currentReport)
 						}}</strong>
@@ -608,7 +610,7 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 				<Form action-name="verify" :revision="p.rev"><button>验题</button></Form>
 				<template v-for="j in reports" :key="j.id"
 					><p>
-						<a :href="'/jobs/' + j.id">报告 #{{ j.id }} · r{{ j.rev }}</a> <span
+						<a :href="'/jobs/' + j.id">报告 #{{ j.id }} · r{{ j.revision }}</a> <span
 							:class="verdictClass(j.verdict)"
 							>{{ reportStatus(j) }}</span
 						>
@@ -618,7 +620,7 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 						action-name="publish"
 						:revision="p.rev"
 						><input type="hidden" name="report" :value="j.id" /><button>
-							发布 r{{ p.rev }}
+							发布 r{{ j.revision }}
 						</button></Form
 					>
 				</template>

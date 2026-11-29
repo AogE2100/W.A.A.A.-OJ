@@ -172,7 +172,7 @@ teamsLists.get("/lists/:lid", (req, res) => {
 	const uid = res.locals.g.user?.id ?? 0;
 	const { list, canEdit, canChangeVisibility } = listAccess(res, Number(req.params.lid));
 	const problems = all(
-		`SELECT p.id,${versionTitle} AS title,
+		`SELECT p.number AS id,${versionTitle} AS title,
 		exists(SELECT 1 FROM jobs j WHERE j.problem=p.id AND j.user=? AND j.kind='submit' AND json_extract(j.result,'$.verdict')='AC') AS solved
 		FROM list_problems lp JOIN problems p ON p.id=lp.problem JOIN versions v ON v.id=p.published WHERE lp.list=? AND (?=0 OR p.external_open=1) ORDER BY lp.position`,
 		uid,
@@ -227,15 +227,15 @@ teamsLists.post(["/lists", "/lists/:lid"], (req, res) => {
 				).lastInsertRowid,
 			);
 		}
-		for (const pid of ids)
-			if (
-				!one(
-					"SELECT id FROM problems WHERE id=? AND published IS NOT NULL AND (?=0 OR external_open=1)",
-					pid,
-					external,
-				)
-			)
-				reject("题库中没有 P" + pid);
+		for (const [i, number] of ids.entries()) {
+			const p = one(
+				"SELECT id FROM problems WHERE number=? AND published IS NOT NULL AND (?=0 OR external_open=1)",
+				number,
+				external,
+			);
+			if (!p) reject("题库中没有 P" + number);
+			ids[i] = Number(p.id);
+		}
 		if (req.params.lid) {
 			// An external editor only submits the visible rows. Keep any school-only problems in place.
 			if (external) {

@@ -52,20 +52,15 @@ const date = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit
 				><span v-if="user.author && (!user.external || user.admin)"> · 出题权限</span></small
 			>
 			<p v-if="info.motto">{{ info.motto }}</p>
-			<div v-if="info.email || info.blog" class="contacts">
-				<a v-if="info.email" :href="'mailto:' + info.email">{{ info.email }}</a>
-				<a v-if="info.blog" :href="info.blog">个人博客 ↗</a>
-			</div>
+			<p v-if="info.email"><a :href="'mailto:' + info.email">{{ info.email }}</a></p>
 			<details>
 				<summary>编辑资料</summary>
-				<Form>
+				<Form inline-feedback>
 					<label>格言<input name="motto" maxlength="120" :value="info.motto" /></label>
 					<label>邮箱<input type="email" name="email" maxlength="254" :value="info.email" /></label>
-					<label>博客地址<input type="url" name="blog" maxlength="500" :value="info.blog" /></label>
 					<button>保存</button>
 				</Form>
 			</details>
-			<a v-if="user.admin" href="/admin">站点管理</a>
 		</section>
 		<RatingChart
 			:rating="rating"
@@ -131,13 +126,8 @@ const date = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit
 	color: var(--muted);
 }
 .identity p,
-.contacts,
 details {
 	margin-top: 12px;
-}
-.contacts {
-	display: grid;
-	gap: 4px;
 }
 summary {
 	cursor: pointer;

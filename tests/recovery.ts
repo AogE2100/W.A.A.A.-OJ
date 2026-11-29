@@ -104,7 +104,7 @@ try {
 		members.push(client);
 	}
 	const [a, b] = members;
-	await admin.post("lists", { title: "全站练习", problems: "1 2" });
+	await admin.post("lists", { title: "全站练习", problems: "1000 1001" });
 	const list = () => a.get("lists/1");
 	assert.deepEqual(
 		(await list()).problems.map((p: { solved: number }) => p.solved),
@@ -123,14 +123,14 @@ try {
 		ends: now + 7200,
 		freeze: 0,
 		externalOpen: "0",
-		problems: "1 2",
+		problems: "1000 1001",
 	});
 	await a.post("contests/1/register", { team: 1 });
 	run("UPDATE contests SET starts_at=? WHERE id=1", startAt);
 	const jobs = [];
 	for (const [i, minute] of [10, 25, 30].entries()) {
 		const job = (
-			await members[i].post("p/1?contest=1", {
+			await members[i].post("p/1000?contest=1", {
 				version: 1,
 				language: "c",
 				code: i ? square : '#include <unistd.h>\nint main(){write(1,"0",1); sleep(1);}',
@@ -187,7 +187,7 @@ try {
 	work();
 	assert.deepEqual(await board(), rows);
 	run("UPDATE contest_settings SET ends_at=? WHERE contest=1", now - 60);
-	const practice = (await a.post("p/2", { version: 2, language: "c", code: square })).slice(1);
+	const practice = (await a.post("p/1001", { version: 2, language: "c", code: square })).slice(1);
 	work();
 	assert.equal((await a.get(practice)).r.verdict, "AC");
 	assert.deepEqual(
@@ -211,14 +211,14 @@ try {
 	await start();
 	const restored = await session();
 	await restored.post("account/login", { name: "alpha", password });
-	assert.equal((await restored.get("p/2")).t.title, "平方 2");
+	assert.equal((await restored.get("p/1001")).t.title, "平方 2");
 	assert.deepEqual((await restored.get("contests/1")).standings, rows);
 	assert.deepEqual(
 		(await restored.get("lists/1")).problems.map((p: { solved: number }) => p.solved),
 		[0, 1],
 	);
 	for (const [i, job] of jobs.entries()) assert.equal((await restored.get(job)).r.verdict, i ? "AC" : "WA");
-	const resubmitted = (await restored.post("p/2", { version: 2, language: "c", code: square })).slice(1);
+	const resubmitted = (await restored.post("p/1001", { version: 2, language: "c", code: square })).slice(1);
 	work();
 	assert.equal((await restored.get(resubmitted)).r.verdict, "AC");
 	assert.deepEqual((await restored.get("contests/1")).standings, rows);

@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, provide, ref, shallowRef, watch } from "vue";
+import { computed, onUnmounted, provide, ref, shallowRef, watch } from "vue";
+import { useRoute } from "vue-router";
+import { fetchPage, router } from "./router.ts";
 import loneTrailAvatar from "./assets/lone-trail-avatar.png";
 import HomeView from "./views/HomeView.vue";
 import ProblemListView from "./views/ProblemListView.vue";
@@ -65,48 +67,64 @@ watch(showTags, (visible) => {
 		// The preference still applies for this visit.
 	}
 });
-const avatarInitial = computed(() => {
-	const name = view.value?.user?.name ?? "";
-	const [first] = new Intl.Segmenter().segment(name);
-	return first?.segment ?? "";
-});
 provide(
 	"csrf",
 	computed(() => view.value?.token),
 );
 let timer: ReturnType<typeof setTimeout>;
-const controller = new AbortController();
+const route = useRoute();
+const pageKey = ref(0);
+const avatarRevision = ref(0);
+let refresh: AbortController | undefined;
+function show(next: Page) {
+	view.value = next;
+	error.value = "";
+	clearTimeout(timer);
+	if (next.page === "job" && next.data.j.state !== "done") timer = setTimeout(load, 1500);
+	if (
+		next.page === "contest" &&
+		(next.data.phase !== "after" || next.data.awaitingResults || next.data.ratingPending)
+	)
+		timer = setTimeout(load, 15000);
+	if (next.page === "contests" || next.page === "home") {
+		const items = next.page === "home" ? next.data.contests : next.data.items;
+		const change = Math.min(...items.flatMap((c) => [c.start, c.end]).filter((t) => t > next.data.now));
+		if (Number.isFinite(change))
+			timer = setTimeout(load, Math.min(2147483647, (change - next.data.now) * 1000));
+	}
+}
 async function load() {
+	refresh?.abort();
+	const controller = new AbortController();
+	refresh = controller;
+	const path = route.fullPath.split("#")[0];
 	try {
-		const response = await fetch("/api" + location.pathname + location.search, {
-			signal: controller.signal,
-		});
-		if (!response.ok) throw new Error(await response.text());
-		const next: Page = await response.json();
-		view.value = next;
-		error.value = "";
-		if (next.page === "job" && next.data.j.state !== "done") timer = setTimeout(load, 1500);
-		if (
-			next.page === "contest" &&
-			(next.data.phase !== "after" || next.data.awaitingResults || next.data.ratingPending)
-		)
-			timer = setTimeout(load, 15000);
-		if (next.page === "contests" || next.page === "home") {
-			const items = next.page === "home" ? next.data.contests : next.data.items;
-			const change = Math.min(
-				...items.flatMap((c) => [c.start, c.end]).filter((t) => t > next.data.now),
-			);
-			if (Number.isFinite(change))
-				timer = setTimeout(load, Math.min(2147483647, (change - next.data.now) * 1000));
-		}
+		const result = await fetchPage(path, controller.signal);
+		if (controller.signal.aborted) return;
+		if (result.path !== path) await router.replace(result.path);
+		else show(result.page);
 	} catch (e) {
 		if (!controller.signal.aborted) error.value = e instanceof Error ? e.message : "加载失败";
 	}
 }
-onMounted(load);
+watch(
+	() => route.meta.result,
+	(result) => {
+		clearTimeout(timer);
+		refresh?.abort();
+		pageKey.value++;
+		document.title = "W.A.A.A. OJ";
+		if (result?.page) show(result.page);
+		else {
+			view.value = undefined;
+			error.value = result?.error ?? "加载失败";
+		}
+	},
+	{ immediate: true },
+);
 onUnmounted(() => {
 	clearTimeout(timer);
-	controller.abort();
+	refresh?.abort();
 });
 </script>
 
@@ -202,17 +220,21 @@ onUnmounted(() => {
 			<a
 				v-if="view"
 				class="account-avatar"
-				:class="{ 'guest-avatar': !view.user }"
+				:class="{ 'default-avatar': !view.user?.hasAvatar }"
 				:href="view.user ? '/profile' : '/account/login'"
 				:aria-label="view.user ? view.user.name + '的个人资料' : '登录'"
 				:title="view.user ? '个人资料' : '登录'"
 				:aria-current="view.page === 'profile' ? 'page' : undefined"
 			>
-				<span v-if="view.user" aria-hidden="true">{{ avatarInitial }}</span>
+				<img
+					v-if="view.user?.hasAvatar"
+					:src="'/api/options/avatar?user=' + view.user.id + '&v=' + avatarRevision"
+					alt=""
+				/>
 			</a>
 		</div>
 	</nav>
-	<main id="content" :class="view && 'page-' + view.page">
+	<main :key="pageKey" id="content" tabindex="-1" :class="view && 'page-' + view.page">
 		<p v-if="error" role="alert">{{ error }} <button @click="load">重新加载</button></p>
 		<p v-else-if="!view">正在加载…</p>
 		<HomeView
@@ -232,7 +254,9 @@ onUnmounted(() => {
 			v-else-if="view.page === 'options'"
 			v-bind="view.data"
 			:username="view.user?.name"
+			:admin="!!view.user?.admin"
 			@renamed="load"
+			@avatar-changed="avatarRevision++"
 			v-model:theme="theme"
 			v-model:show-tags="showTags"
 		/>

@@ -3,6 +3,7 @@ import type { Draft, SubmissionLanguage } from "../../shared/problem.ts";
 
 export type User = { id: number; name: string; admin: number; author: number; external: number };
 type Problem = {
+	number?: number | null;
 	id: number;
 	published: number | null;
 	contest?: number;
@@ -13,6 +14,7 @@ type Team = { id: number; name: string };
 type TeamInfo = Team & { captain: number; joined: number; rating: number; members: Team[] };
 type Event = { id: number; name: string; start: number; end: number };
 type Job = {
+	number?: number | null;
 	contest?: number;
 	judgement?: number;
 	canRejudge?: boolean;
@@ -49,6 +51,7 @@ export type Pages = {
 	contests: {
 		now: number;
 		admin: boolean;
+		problemChoices: { id: number; number: number | null; title: string | null }[];
 		items: (Event & { entries: number; externalOpen: number; rated: number })[];
 	};
 	registrations: {
@@ -118,7 +121,7 @@ export type Pages = {
 	};
 	profile: {
 		rating: number;
-		info: { motto: string; email: string; blog: string };
+		info: { motto: string; email: string };
 		problems: { id: number; difficulty: string | null; solved: number }[];
 		contests: {
 			id: number;
@@ -155,9 +158,11 @@ export type Pages = {
 	};
 	account: { mode: string };
 	admin: { users: User[] };
-	author: { problems: { id: number; title: string; modifiedAt: number }[] };
+	author: {
+		problems: { id: number; number: number | null; rev: number; title: string; modifiedAt: number }[];
+	};
 	studio: {
-		p: Problem & { rev: number };
+		p: Problem & { rev: number; revision: number };
 		d: Draft;
 		submissions: {
 			id: number;
@@ -167,7 +172,11 @@ export type Pages = {
 			failedCase: string | null;
 			material: number;
 		}[];
-		reports: (Pick<Job, "id" | "rev" | "state"> & { passed: number; verdict: string | null })[];
+		reports: (Pick<Job, "id" | "rev" | "state"> & {
+			revision: number;
+			passed: number;
+			verdict: string | null;
+		})[];
 	};
 	problem: {
 		lang: "zh" | "en";
@@ -216,5 +225,5 @@ export type Pages = {
 };
 export type Page = { [K in keyof Pages]: { page: K; data: Pages[K] } }[keyof Pages] & {
 	token: string;
-	user: User | null;
+	user: (User & { hasAvatar: number }) | null;
 };

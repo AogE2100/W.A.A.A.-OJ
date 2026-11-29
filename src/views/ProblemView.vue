@@ -17,10 +17,9 @@ function paragraphs(text: string) {
 	<div class="statement-tools">
 		<p class="crumb">
 			<a v-if="p.contest" :href="'/contests/' + p.contest">比赛</a
-			><a v-else :href="preview ? '/studio' : '/problems'">{{ preview ? "出题" : "题库" }}</a> / P{{
-				p.id
-			}}
-			<template v-if="preview"> · 草稿预览</template>
+			><a v-else :href="preview ? '/studio' : '/problems'">{{ preview ? "出题" : "题库" }}</a> /
+			<template v-if="preview">{{ p.number ? "P" + p.number + " · " : "" }}草稿预览</template>
+			<template v-else>P{{ p.id }}</template>
 		</p>
 		<div class="switches">
 			<a :href="'?lang=zh' + eventQuery">中文</a><a :href="'?lang=en' + eventQuery">English</a>
@@ -70,8 +69,10 @@ function paragraphs(text: string) {
 					</li>
 				</ul>
 			</section>
-			<template v-for="key in ['body', 'input', 'output'] as const" :key="key">
+			<template v-for="key in ['background', 'body', 'input', 'output'] as const" :key="key">
 				<section v-if="t[key]">
+					<h2 v-if="key === 'background'">{{ english ? "Background" : "题目背景" }}</h2>
+					<h2 v-if="key === 'body' && t.background">{{ english ? "Description" : "题目描述" }}</h2>
 					<h2 v-if="key === 'input'">{{ english ? "Input" : "输入" }}</h2>
 					<h2 v-if="key === 'output'">{{ english ? "Output" : "输出" }}</h2>
 					<p v-for="(line, i) in paragraphs(t[key])" :key="i">{{ line }}</p>

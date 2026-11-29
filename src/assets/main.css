@@ -146,16 +146,17 @@ a:hover {
 	padding: 0;
 	border-radius: 50%;
 	background: var(--mint);
-	color: var(--on-accent);
-	font-size: 18px;
-	text-decoration: none;
-	text-transform: uppercase;
 }
-.guest-avatar {
+.account-avatar img {
+	width: 100%;
+	height: 100%;
+	border-radius: inherit;
+}
+.default-avatar {
 	background: light-dark(#435354, #adbaa1);
 	overflow: clip;
 }
-.guest-avatar::before {
+.default-avatar::before {
 	content: "";
 	width: 40px;
 	height: 40px;
@@ -579,20 +580,25 @@ legend:not(.sr-only) {
 	font-weight: bold;
 }
 .page-studio .page-title {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto;
 	min-height: 72px;
 	padding-block: 10px;
 	margin-bottom: 0;
 }
 .page-studio .page-title > div:first-child {
 	display: grid;
+	flex: 1 1 12rem;
 	gap: 3px;
 	overflow-wrap: anywhere;
 }
 .page-studio .page-title h1 {
 	font-size: clamp(25px, 2.5vw, 30px);
 	line-height: 1.08;
+}
+.studio-actions {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
 }
 .studio-preview {
 	border: 0;
@@ -1011,6 +1017,15 @@ pre {
 }
 .account-box h1 {
 	font-size: 32px;
+}
+.account-form:has(.form-feedback) {
+	display: flex;
+	flex-direction: column;
+}
+.account-form .form-feedback {
+	order: -1;
+	background: color-mix(in srgb, var(--brick) 14%, var(--paper));
+	padding: 10px 14px;
 }
 .account-form button {
 	width: 100%;

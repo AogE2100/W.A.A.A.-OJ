@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { navigate } from "../router.ts";
 import { inject, ref, type ComputedRef } from "vue";
+const emit = defineEmits<{ saved: [] }>();
 const props = defineProps<{
 	target?: string;
 	actionName?: string;
@@ -21,7 +23,8 @@ async function submit(event: SubmitEvent) {
 			body: new FormData(form, event.submitter),
 		});
 		if (!result.ok) throw new Error(await result.text());
-		location.assign(result.url);
+		emit("saved");
+		await navigate(result.url, true);
 	} catch (error) {
 		feedback.value = error instanceof Error ? error.message : "提交失败，请重试";
 		pending.value = false;

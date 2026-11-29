@@ -5,7 +5,7 @@ import type { Pages } from "../types/page.ts";
 defineProps<Pages["job"]>();
 </script>
 <template>
-	<p class="meta">P{{ j.problem }}</p>
+	<p class="meta">{{ j.number ? "P" + j.number : "未发布草稿" }}</p>
 	<h1 class="section-bar">
 		{{ j.kind === "trial" ? "单点试跑报告" : j.kind === "verify" ? "验题报告" : "提交结果" }} #{{ j.id }}
 	</h1>
@@ -67,14 +67,16 @@ defineProps<Pages["job"]>();
 		<p v-if="r.run">CPU {{ Math.round(r.run.cpuSeconds * 1000) }} ms · 内存 {{ r.run.memoryKiB }} KiB</p>
 		<pre v-if="r.detail">{{ r.detail }}</pre>
 	</template>
-	<Form v-if="j.canRejudge" :target="'/jobs/' + j.id + '/rejudge'"><button>重新评测</button></Form>
+	<Form inline-feedback v-if="j.canRejudge" :target="'/jobs/' + j.id + '/rejudge'"
+		><button>重新评测</button></Form
+	>
 	<a
 		:href="
 			j.kind === 'trial'
 				? '/studio/' + j.problem + '#cases'
 				: j.kind === 'verify'
 					? '/studio/' + j.problem + '#verify'
-					: '/p/' + j.problem + (j.contest ? '?contest=' + j.contest : '')
+					: '/p/' + j.number + (j.contest ? '?contest=' + j.contest : '')
 		"
 		>{{ ["verify", "trial"].includes(j.kind) ? "返回工作台" : "查看题目" }}</a
 	>

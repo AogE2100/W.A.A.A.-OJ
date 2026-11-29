@@ -4,7 +4,7 @@ permissions:
     contents: read
 concurrency:
     group: deploy-oj-production
-    cancel-in-progress: false
+    queue: max
 jobs:
     deploy:
         runs-on: ubuntu-24.04
@@ -13,11 +13,22 @@ jobs:
             url: https://oj.siornya.cafe
         steps:
             - uses: actions/checkout@v6
-            - name: Download published bundle
-              env:
-                  GH_TOKEN: ${{ github.token }}
-              run: gh release download "$GITHUB_REF_NAME" --dir package --pattern 'waaa-linux-x64.tar.gz*'
-            - name: Install published bundle
+            - uses: actions/download-artifact@v8
+              with:
+                  name: packages
+                  path: package
+            - name: Check current main revision
+              id: revision
+              run: |
+                  set -euo pipefail
+                  main=$(git ls-remote --exit-code origin refs/heads/main)
+                  if [[ "${main%%[[:space:]]*}" == "$GITHUB_SHA" ]]; then
+                      echo 'current=true' >> "$GITHUB_OUTPUT"
+                  else
+                      echo "A newer main revision superseded $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+                  fi
+            - name: Install tested bundle
+              if: steps.revision.outputs.current == 'true'
               env:
                   SERVER_HOST: ${{ secrets.SERVER_HOST }}
                   SERVER_USER: ${{ secrets.SERVER_USER }}

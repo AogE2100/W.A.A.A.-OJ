@@ -1,4 +1,5 @@
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, shallowRef, type ComputedRef } from "vue";
+import { navigate as go, router } from "./router.ts";
 import type { Draft } from "../shared/problem.ts";
 import type { Pages } from "./types/page.ts";
 
@@ -125,7 +126,7 @@ export function useStudioSession(
 			}
 			leaving = true;
 			if (onSaved) onSaved();
-			else location.assign(result.destination);
+			else void go(result.destination);
 		} catch (e) {
 			error.value = e instanceof Error ? e.message : "保存失败，请重试";
 			busy.value = false;
@@ -167,7 +168,7 @@ export function useStudioSession(
 			const result = await send(operation(form, event.submitter), stage.value, kind !== "publish");
 			if (kind === "publish") {
 				leaving = true;
-				location.assign(result.destination);
+				void go(result.destination);
 				return;
 			}
 			stage.value = result.stage;
@@ -183,7 +184,7 @@ export function useStudioSession(
 			if (!leaving) busy.value = false;
 			const href = stagingNavigation?.href;
 			stagingNavigation = undefined;
-			if (href && !error.value) await finish("commit", () => location.assign(href));
+			if (href && !error.value) await finish("commit", () => void go(href, true));
 		}
 	}
 	function navigate(event: MouseEvent) {
@@ -210,7 +211,7 @@ export function useStudioSession(
 		if (!busy.value && !dirty.value) return;
 		event.preventDefault();
 		if (stagingNavigation) stagingNavigation.href ??= link.href;
-		else void finish("commit", () => location.assign(link.href));
+		else void finish("commit", () => void go(link.href, true));
 	}
 	function unload(event: BeforeUnloadEvent) {
 		if (!leaving && (busy.value || stage.value || changed().length || samples().length)) {
@@ -221,6 +222,15 @@ export function useStudioSession(
 	function restored(event: PageTransitionEvent) {
 		if (event.persisted && leaving) location.reload();
 	}
+	// History navigation can leave the editor without a link click.
+	const removeGuard = router.beforeEach(async (to, from) => {
+		if (leaving || to.fullPath.split("#")[0] === from.fullPath.split("#")[0]) return;
+		let saved = false;
+		await finish("commit", () => {
+			saved = true;
+		});
+		return saved;
+	});
 	onMounted(() => {
 		remember();
 		document.addEventListener("click", navigate, true);
@@ -228,6 +238,7 @@ export function useStudioSession(
 		window.addEventListener("pageshow", restored);
 	});
 	onUnmounted(() => {
+		removeGuard();
 		document.removeEventListener("click", navigate, true);
 		window.removeEventListener("beforeunload", unload);
 		window.removeEventListener("pageshow", restored);

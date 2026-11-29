@@ -4,8 +4,8 @@ import LocalThemes from "../components/LocalThemes.vue";
 import Form from "../components/ActionForm.vue";
 import type { Pages } from "../types/page.ts";
 
-const props = defineProps<Pages["options"] & { username?: string }>();
-const emit = defineEmits<{ renamed: [] }>();
+const props = defineProps<Pages["options"] & { username?: string; admin: boolean }>();
+const emit = defineEmits<{ renamed: []; avatarChanged: [] }>();
 const name = ref(props.username ?? "");
 const internalCode = ref(props.invite ?? "");
 const externalCode = ref(props.externalInvite ?? "");
@@ -41,7 +41,7 @@ const showTags = defineModel<boolean>("showTags", { required: true });
 		<section v-if="username" class="sheet">
 			<header class="group-heading">
 				<h2>账号</h2>
-				<Form target="/account/logout"><button class="quiet">退出登录</button></Form>
+				<Form inline-feedback target="/account/logout"><button class="quiet">退出登录</button></Form>
 			</header>
 			<Form class="rename-form" target="/options/username" @submit.prevent="rename">
 				<label
@@ -58,7 +58,21 @@ const showTags = defineModel<boolean>("showTags", { required: true });
 				<p v-if="error" role="alert">{{ error }}</p>
 				<p v-if="notice" role="status">{{ notice }}</p>
 			</Form>
-			<details class="password-settings">
+			<details class="account-settings">
+				<summary>更改头像</summary>
+				<Form target="/options/avatar" inline-feedback @saved="emit('avatarChanged')">
+					<label
+						>头像图片<input
+							type="file"
+							name="avatar"
+							accept="image/jpeg,image/png,image/webp"
+							required
+					/></label>
+					<small>支持 JPG、PNG 和 WebP，最大 4 MiB。图片将居中裁剪为正方形。</small>
+					<button>保存头像</button>
+				</Form>
+			</details>
+			<details class="account-settings">
 				<summary>更改密码</summary>
 				<Form target="/options/password" inline-feedback>
 					<label
@@ -91,6 +105,7 @@ const showTags = defineModel<boolean>("showTags", { required: true });
 					<button>保存新密码</button>
 				</Form>
 			</details>
+			<p v-if="admin"><a href="/admin">站点管理</a></p>
 		</section>
 		<div class="preferences">
 			<section class="sheet">
@@ -163,17 +178,17 @@ const showTags = defineModel<boolean>("showTags", { required: true });
 .group-heading .quiet {
 	font-size: 13px;
 }
-.password-settings {
+.account-settings {
 	margin-top: 20px;
 	padding-top: 16px;
 	border-top: 1px solid var(--line);
 }
-.password-settings summary {
+.account-settings summary {
 	width: fit-content;
 	cursor: pointer;
 	font-weight: 600;
 }
-.password-settings small {
+.account-settings small {
 	display: block;
 	margin-bottom: 10px;
 	color: var(--muted);

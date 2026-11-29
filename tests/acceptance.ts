@@ -163,11 +163,11 @@ try {
 	const suffix = attachment.digest + "?name=" + encodeURIComponent(attachment.name);
 	assert.equal(await author.get(studio + "/attachments/" + suffix), example("positive.in"));
 	await player.get(studio + "/attachments/" + suffix, "denied");
-	await player.get("/p/1/attachments/1/" + suffix, "denied");
+	await player.get("/p/1000/attachments/1/" + suffix, "denied");
 	await draft("zip", {}, { archive: "ordinary.zip" });
 	await draft("zip", {}, { archive: "ordinary.zip" }, 400);
 	await draft("point", { key: "3" }, { input_file: "invalid.in" });
-	await player.get("/p/1", "denied");
+	await player.get("/p/1000", "denied");
 	await player.get(studio, "denied");
 	const pointRev = (await author.view(studio, "studio")).p.rev;
 	const previewPath = studio + "/points/1/out?preview=1&rev=" + pointRev;
@@ -239,7 +239,7 @@ try {
 		);
 	await draft("publish", { report: pass.split("/").pop()! });
 	console.log("PASS 生成 2 号点 后主标程、独立 AC 解通过，错解 WA，自助发布");
-	const publicPage = await player.get("/p/1?lang=en");
+	const publicPage = await player.get("/p/1000?lang=en");
 	assert.equal(JSON.parse(publicPage).data.t.title, statement.en_title);
 	const publicData = JSON.stringify(JSON.parse(publicPage).data);
 	for (const hidden of ["misses-zero", "validator.cpp", "std::", '"cases":', '"programs":', '"verified":'])
@@ -261,15 +261,15 @@ try {
 		400,
 	);
 	const version = String(JSON.parse(publicPage).data.p.published);
-	assert.equal(await player.get("/p/1/attachments/" + version + "/" + suffix), example("positive.in"));
+	assert.equal(await player.get("/p/1000/attachments/" + version + "/" + suffix), example("positive.in"));
 	await draft("delete_attachment", { name: attachment.name });
-	assert.equal(await player.get("/p/1/attachments/" + version + "/" + suffix), example("positive.in"));
-	const submission = await player.post("/p/1", { version }, 303, { cpp: "main.cpp" });
-	const wa = await player.post("/p/1", { version, code: example("misses-zero.cpp") });
+	assert.equal(await player.get("/p/1000/attachments/" + version + "/" + suffix), example("positive.in"));
+	const submission = await player.post("/p/1000", { version }, 303, { cpp: "main.cpp" });
+	const wa = await player.post("/p/1000", { version, code: example("misses-zero.cpp") });
 	await draft("statement", { ...statement, zh_title: "草稿新标题", time: "3" });
 	await draft("delete_case", { key: "2" });
 	await draft("publish", { report: pass.split("/").pop()! }, {}, 409);
-	assert.equal((await player.view("/p/1", "problem")).t.title, statement.zh_title);
+	assert.equal((await player.view("/p/1000", "problem")).t.title, statement.zh_title);
 	const measured = await report(player, submission);
 	assert.equal(measured.verdict, "AC");
 	assert.ok(measured.run && measured.run.memoryKiB >= 0 && measured.run.cpuSeconds >= 0);
@@ -294,20 +294,20 @@ int main(int argc, char **argv) {
 	const second = await draft("verify");
 	assert.equal((await report(author, second)).passed, true);
 	await draft("publish", { report: second.split("/").pop()! });
-	const v2page = await player.get("/p/1");
+	const v2page = await player.get("/p/1000");
 	const v2 = String(JSON.parse(v2page).data.p.published);
 	assert.notEqual(v2, version);
-	await player.get("/p/1/attachments/" + v2 + "/" + suffix, "denied");
-	await player.get("/p/1/attachments/" + version + "/" + suffix, "denied");
-	await player.post("/p/1", { version, code: example("main.cpp") }, 409);
+	await player.get("/p/1000/attachments/" + v2 + "/" + suffix, "denied");
+	await player.get("/p/1000/attachments/" + version + "/" + suffix, "denied");
+	await player.post("/p/1000", { version, code: example("main.cpp") }, 409);
 	assert.equal((await player.view(wa, "job")).j.version, Number(version));
 	const hiddenFailure = (await player.view(wa, "job")).r;
 	assert.equal(hiddenFailure.verdict, "WA");
 	assert.equal(hiddenFailure.failedCase, undefined);
-	const newSubmission = await player.post("/p/1", { version: v2, code: example("misses-zero.cpp") });
+	const newSubmission = await player.post("/p/1000", { version: v2, code: example("misses-zero.cpp") });
 	assert.equal((await report(player, newSubmission)).verdict, "AC");
 	await author.get(submission, "denied");
-	const tagged = await player.post("/p/1", {
+	const tagged = await player.post("/p/1000", {
 		version: v2,
 		code: '#include <iostream>\nint main(){long long n; std::cin >> n; std::cout << "square " << n*n;}',
 	});
@@ -325,7 +325,7 @@ int main(int argc, char **argv) {
 	assert.equal((await report(player, submission)).verdict, "AC");
 	assert.notEqual((await player.view(submission, "job")).j.judgement, first.j.judgement);
 	assert.equal(one("SELECT created FROM jobs WHERE id=?", first.j.id)!.created, created);
-	const self = await player.post("/p/1", {
+	const self = await player.post("/p/1000", {
 		version: v2,
 		operation: "selftest",
 		language: "python3",
@@ -355,7 +355,7 @@ int main(int argc, char **argv) {
 			"3.9.18 PyPy",
 		],
 	]) {
-		const job = await player.post("/p/1", {
+		const job = await player.post("/p/1000", {
 			version: v2,
 			operation: "selftest",
 			code,
@@ -405,15 +405,15 @@ int main(int c,char**v){registerTestlibCmd(c,v);long long x=ouf.readLong();if(x=
 	const report3 = await report(author, inter);
 	assert.equal(report3.passed, true, JSON.stringify(report3));
 	await draft("publish", { report: inter.split("/").pop()! });
-	const v3 = String((await player.view("/p/1", "problem")).p.published);
-	await player.post("/p/1", { version: v3, language: "cpp", code: example("main.cpp") }, 400);
-	const scored = await player.post("/p/1", {
+	const v3 = String((await player.view("/p/1000", "problem")).p.published);
+	await player.post("/p/1000", { version: v3, language: "cpp", code: example("main.cpp") }, 400);
+	const scored = await player.post("/p/1000", {
 		version: v3,
 		language: "python3",
 		code: "input(); print(-1,flush=True)",
 	});
 	assert.equal((await report(player, scored)).scoring?.score, 50);
-	const wrong = await player.post("/p/1", {
+	const wrong = await player.post("/p/1000", {
 		version: v3,
 		language: "python3",
 		code: "input(); print(0,flush=True)",
@@ -422,8 +422,8 @@ int main(int c,char**v){registerTestlibCmd(c,v);long long x=ouf.readLong();if(x=
 	assert.equal(failure.verdict, "WA");
 	assert.equal(failure.failedCase, "1");
 	assert.equal((await player.view("/history", "history")).jobs[0].failedCase, "1");
-	assert.equal((await player.view("/p/1", "problem")).recent?.[0].failedCase, "1");
-	const status = (await player.view("/problems", "index")).items.find((p) => p.id === 1)!;
+	assert.equal((await player.view("/p/1000", "problem")).recent?.[0].failedCase, "1");
+	const status = (await player.view("/problems", "index")).items.find((p) => p.id === 1000)!;
 	assert.equal(status.personalStatus, "AC");
 	assert.equal(status.failedCase, null);
 	console.log("PASS 交互题独立验题、按题限制语言、Python 提交和 OI 部分分");
@@ -436,11 +436,11 @@ int main(int c,char**v){registerTestlibCmd(c,v);long long x=ouf.readLong();if(x=
 	named.append("sources", new Blob(["value=4"]), "helper.py");
 	named.append("sources", new Blob(["from helper import value\nprint(value+int(input()))"]), "solution.py");
 	for (let i = 2; i < 10; ++i) named.append("sources", new Blob([""]), "module" + i + ".py");
-	const ten = await player.request("/p/1", named);
+	const ten = await player.request("/p/1000", named);
 	assert.equal(ten.status, 303, ten.html);
 	assert.equal((await report(player, ten.location)).output, "7\n");
 	named.append("sources", new Blob([""]), "eleven.py");
-	assert.equal((await player.request("/p/1", named)).status, 400);
+	assert.equal((await player.request("/p/1000", named)).status, 400);
 	console.log("PASS 10 个文件保留文件名和入口，11 个文件被拒绝");
 
 	await draft("evaluation", {
@@ -454,17 +454,17 @@ int main(int c,char**v){registerTestlibCmd(c,v);long long x=ouf.readLong();if(x=
 	const validation = await report(author, outputOnly);
 	assert.equal(validation.passed, true, JSON.stringify(validation));
 	await draft("publish", { report: outputOnly.split("/").pop()! });
-	const v4 = String((await player.view("/p/1", "problem")).p.published);
-	const submitPage = await player.view("/p/1/submit", "submit");
+	const v4 = String((await player.view("/p/1000", "problem")).p.published);
+	const submitPage = await player.view("/p/1000/submit", "submit");
 	assert.deepEqual(submitPage.answerCases, ["1", "2"]);
-	await admin.post("/p/1/access", { externalOpen: "1" });
-	const publicInput = await fetch(base + "/api/p/1/inputs/" + v4 + "/1");
+	await admin.post("/p/1000/access", { externalOpen: "1" });
+	const publicInput = await fetch(base + "/api/p/1000/inputs/" + v4 + "/1");
 	assert.equal(await publicInput.text(), example("positive.in"));
-	await player.post("/p/1", { version: v4, code: "ignored" }, 400);
+	await player.post("/p/1000", { version: v4, code: "ignored" }, 400);
 	async function answers(files: [string, Blob][], expected = 201) {
 		const form = new FormData();
 		for (const [name, data] of files) form.append("answers", data, name);
-		const r = await player.request("/p/1/answers/" + v4, form);
+		const r = await player.request("/p/1000/answers/" + v4, form);
 		assert.equal(r.status, expected, r.html);
 		return expected === 201 ? "/jobs/" + JSON.parse(r.html).job : "";
 	}

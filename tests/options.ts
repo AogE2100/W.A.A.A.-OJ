@@ -23,10 +23,45 @@ try {
 	const baseURL = "http://127.0.0.1:" + address.port;
 	const owner = await browser.newPage({ baseURL });
 	await owner.goto("/account/login");
+	const defaultAvatar = await owner.getByRole("link", { name: "登录", exact: true }).screenshot();
 	await owner.getByLabel("账号", { exact: true }).fill("owner");
+	await owner.getByLabel("密码").fill("incorrect");
+	await owner.getByRole("button", { name: "确认" }).click();
+	const loginError = owner.getByRole("alert");
+	await loginError.waitFor();
+	assert.equal(await loginError.innerText(), "账号或密码错误");
+	assert.equal(new URL(owner.url()).pathname, "/account/login");
 	await owner.getByLabel("密码").fill(password);
 	await owner.getByRole("button", { name: "确认" }).click();
 	await owner.getByRole("link", { name: "选项", exact: true }).click();
+	const documents: string[] = [];
+	owner.on("request", (req) => {
+		if (req.isNavigationRequest() && req.resourceType() === "document") documents.push(req.url());
+	});
+	// The current page remains visible while the new page data is in flight.
+	const gate = Promise.withResolvers<void>();
+	await owner.route("**/api/admin", async (request) => {
+		await gate.promise;
+		await request.continue();
+	});
+	await Promise.all([
+		owner.waitForRequest("**/api/admin"),
+		owner.getByRole("link", { name: "站点管理" }).click(),
+	]);
+	try {
+		assert.equal(await owner.getByRole("heading", { name: "选项", exact: true }).isVisible(), true);
+	} finally {
+		gate.resolve();
+	}
+
+	await owner.getByRole("heading", { name: "出题授权" }).waitFor();
+	await owner.goBack();
+	await owner.getByRole("heading", { name: "选项", exact: true }).waitFor();
+	await owner.goForward();
+	await owner.getByRole("heading", { name: "出题授权" }).waitFor();
+	assert.deepEqual(documents, []);
+	await owner.getByRole("link", { name: "选项", exact: true }).click();
+	assert.deepEqual(await owner.getByRole("link", { name: "owner的个人资料" }).screenshot(), defaultAvatar);
 	const internal = owner.getByLabel("内部邀请码");
 	const external = owner.getByLabel("外部邀请码");
 	const original = {
@@ -83,6 +118,8 @@ try {
 		);
 	}
 	await member.goto("/options");
+	await member.getByLabel("用户名").waitFor();
+	assert.equal(await member.getByRole("link", { name: "站点管理" }).count(), 0);
 	await member.getByLabel("用户名").fill("owner");
 	await member.getByRole("button", { name: "更改用户名" }).click();
 	await member.getByRole("alert").waitFor();
@@ -103,6 +140,30 @@ try {
 	await guest.getByLabel("密码", { exact: true }).fill(password);
 	await guest.getByRole("button", { name: "确认" }).click();
 	await guest.getByRole("link", { name: "选项", exact: true }).click();
+	await guest.getByText("更改头像", { exact: true }).click();
+	const avatarFile = guest.getByLabel("头像图片");
+	const saveAvatar = guest.getByRole("button", { name: "保存头像" });
+	const displayedAvatar = guest.getByRole("link", { name: "guest的个人资料" }).locator("img");
+	let previousAvatar: Buffer | undefined;
+	for (const filename of ["lone-trail-avatar.png", "guest-ecological-coupling.png"]) {
+		await avatarFile.setInputFiles(path.resolve("src/assets", filename));
+		await Promise.all([guest.waitForNavigation(), saveAvatar.click()]);
+		await displayedAvatar.evaluate((image) => (image as { decode(): Promise<void> }).decode());
+		const saved = await (await guest.request.get("/api/options/avatar")).body();
+		if (previousAvatar) assert.notDeepEqual(saved, previousAvatar);
+		previousAvatar = saved;
+		await guest.getByText("更改头像", { exact: true }).click();
+		await avatarFile.setInputFiles({
+			name: "bad.png",
+			mimeType: "image/png",
+			buffer: Buffer.from("bad"),
+		});
+		await saveAvatar.click();
+		await guest.getByRole("alert").waitFor();
+		assert.deepEqual(await (await guest.request.get("/api/options/avatar")).body(), saved);
+	}
+	assert.equal((await owner.request.get("/api/options/avatar")).status(), 404);
+	await guest.reload();
 	await guest.getByText("更改密码", { exact: true }).click();
 	const newPassword = "changed-visitor-pass";
 	const change = guest.getByRole("button", { name: "保存新密码" });

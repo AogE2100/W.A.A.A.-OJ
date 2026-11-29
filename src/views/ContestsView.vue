@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import ContestProblemPicker from "../components/ContestProblemPicker.vue";
 import Form from "../components/ActionForm.vue";
 import type { Pages } from "../types/page.ts";
 import { verdictClass, verdictLabel } from "../verdict.ts";
 const props = defineProps<{ catalog?: Pages["contests"]; detail?: Pages["contest"]; logged: boolean }>();
 const team = ref("");
+const externalOpen = ref(false);
 const selectedTeam = computed(() => props.detail?.teams.find((t) => String(t.id) === team.value));
 function phase(start: number, end: number, now: number) {
 	return now < start ? "报名中" : now < end ? "进行中" : "已结束";
@@ -79,20 +81,17 @@ function cellText(cell: Pages["contest"]["standings"][number]["cells"][number] |
 			<Form inline-feedback>
 				<label>比赛名称<input required name="name" maxlength="100" /></label>
 				<label
-					>比赛范围（发布后锁定）<select name="externalOpen" required>
-						<option value="" disabled selected>请选择范围</option>
-						<option value="0">仅内部成员</option>
-						<option value="1">对外开放</option>
-					</select></label
+					><input type="checkbox" v-model="externalOpen" />
+					对外开放（默认仅内部成员，发布后锁定）</label
+				>
+				<input type="hidden" name="externalOpen" :value="externalOpen ? '1' : '0'" />
+				<label
+					><input type="checkbox" name="moderated" value="1" />
+					报名需管理员批准（默认直接报名）</label
 				>
 				<label
-					>报名方式<select name="moderated" required>
-						<option value="" disabled selected>请选择报名方式</option>
-						<option value="0">直接报名</option>
-						<option value="1">管理员批准后参赛</option>
-					</select></label
+					><input type="checkbox" name="rated" value="1" checked /> 计入 Rating（发布后锁定）</label
 				>
-				<label><input type="checkbox" name="rated" value="1" /> 计入 Rating（发布后锁定）</label>
 				<div class="activity-times">
 					<label>开始时间<input type="datetime-local" v-model="start" required /></label>
 					<label>结束时间<input type="datetime-local" v-model="end" required /></label>
@@ -111,13 +110,8 @@ function cellText(cell: Pages["contest"]["standings"][number]["cells"][number] |
 						value="0"
 						required
 				/></label>
-				<label
-					>赛题编号（按顺序填写，可选公开题或已验题的新题）<textarea
-						name="problems"
-						rows="3"
-						required
-					></textarea></label
-				><button>创建比赛</button>
+				<ContestProblemPicker :choices="catalog.problemChoices" />
+				<button>创建比赛</button>
 			</Form>
 		</details>
 	</template>

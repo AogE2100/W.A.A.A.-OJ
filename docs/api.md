@@ -1,6 +1,6 @@
 # Web 接口
 
-这些接口供同源 Vue 页面使用。下表路径均相对于 `/api`。例如浏览器访问 `/p/1` 加载应用，Vue 再请求 `GET /api/p/1` 取得题面。页面响应形如 `{ page, data, user, token }`，其中 `data` 依页面而异；文件下载和结果数据接口使用各自的响应格式。字段定义见[页面类型](../src/types/page.ts)。
+这些接口供同源 Vue 页面使用。下表路径均相对于 `/api`。例如浏览器访问 `/p/1000` 加载应用，Vue 再请求 `GET /api/p/1000` 取得题面。页面响应形如 `{ page, data, user, token }`，其中 `data` 依页面而异；文件下载和结果数据接口使用各自的响应格式。字段定义见[页面类型](../src/types/page.ts)。
 
 ## 会话与表单
 
@@ -22,6 +22,8 @@
 | 报名管理   | GET `/contests/:cid/registrations`，POST `/contests/:cid/registrations/:entry`              | 管理员使用 `action=approve` 或 `cancel`                                                                                                  |
 
 ## 工作台的一次写入
+
+`/studio/:pid` 使用稳定的草稿 ID，`/p/:pid` 使用首次发布时分配的题号。删除未发布草稿使用 POST `/studio/:pid/delete`，携带当前 `rev` 和令牌。工作台的 `data.p.rev` 是检测并发修改的保存标记，`data.p.revision` 是提交整题验题的修订号。首次验题前修订号为 0。
 
 以「修改题面后验题」为例，保留同一会话并使用以下顺序。
 

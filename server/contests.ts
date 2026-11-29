@@ -120,6 +120,17 @@ export function finishedContests(uid: number) {
 contests.get("/contests", (_req, res) => {
 	page(res, "contests", {
 		admin: !!res.locals.g.user?.admin,
+		problemChoices: res.locals.g.user?.admin
+			? all(`SELECT v.id,v.number,${versionTitle} AS title FROM (
+				SELECT p.id,p.number,v.data FROM problems p JOIN versions v ON v.id=p.published
+				UNION ALL
+				SELECT p.id,p.number,j.verified FROM problems p JOIN jobs j ON j.id=(
+					SELECT id FROM jobs WHERE problem=p.id AND rev=p.rev AND kind='verify' ORDER BY id DESC LIMIT 1
+				) WHERE p.deleted=0 AND p.published IS NULL AND j.state='done' AND j.verified IS NOT NULL
+				AND NOT EXISTS (SELECT 1 FROM contest_problems cp JOIN contest_settings s ON s.contest=cp.contest
+					WHERE cp.problem=p.id AND s.ends_at>unixepoch())
+			) v ORDER BY v.id`)
+			: [],
 		now: Math.floor(Date.now() / 1000),
 		items: all(
 			`SELECT c.id,c.name,c.starts_at AS start,s.ends_at AS end,s.external_open AS externalOpen,EXISTS(SELECT 1 FROM rated_contests WHERE contest=c.id) AS rated,
@@ -144,8 +155,23 @@ contests.post("/contests", (req, res) => {
 		minutes * 60 > end - start
 	)
 		reject("请检查比赛时间和封榜时长");
-	const ids = problemNumbers(req.body.problems);
+	const selected = problemNumbers(req.body.studioIds ?? req.body.problems);
 	const id = tx(() => {
+		// The picker uses stable studio IDs so it can select unnumbered drafts.
+		// Older forms send problem numbers and may identify an unpublished draft by its studio ID.
+		const ids =
+			req.body.studioIds !== undefined
+				? selected
+				: selected.map((number) => {
+						const p =
+							one("SELECT id FROM problems WHERE number=?", number) ??
+							one(
+								"SELECT id FROM problems WHERE id=? AND number IS NULL AND deleted=0",
+								number,
+							);
+						return Number(p?.id ?? reject("题目不存在"));
+					});
+		if (new Set(ids).size !== ids.length) reject("赛题重复");
 		const cid = Number(
 			run("INSERT INTO contests(name,starts_at) VALUES(?,?)", title(name), start).lastInsertRowid,
 		);
@@ -162,7 +188,8 @@ contests.post("/contests", (req, res) => {
 		if (rated === "1") run("INSERT INTO rated_contests(contest) VALUES(?)", cid);
 		for (const [position, pid] of ids.entries()) {
 			const p =
-				one("SELECT id,rev,published FROM problems WHERE id=?", pid) ?? reject("题目不存在 P" + pid);
+				one("SELECT id,rev,published FROM problems WHERE id=? AND deleted=0", pid) ??
+				reject("题目不存在");
 			let version = p.published;
 			if (!version) {
 				if (reserved(pid)) reject("未公开题目已被其他比赛使用", 409);
@@ -304,7 +331,7 @@ contests.get("/contests/:cid", (req, res) => {
 			: [],
 		problems: visible
 			? all(
-					`SELECT cp.problem AS id,cp.position,${versionTitle} AS title FROM contest_problems cp JOIN versions v ON v.id=cp.version JOIN problems p ON p.id=cp.problem WHERE contest=? AND (?=0 OR p.external_open=1) ORDER BY position`,
+					`SELECT p.number AS id,cp.position,${versionTitle} AS title FROM contest_problems cp JOIN versions v ON v.id=cp.version JOIN problems p ON p.id=cp.problem WHERE contest=? AND (?=0 OR p.external_open=1) ORDER BY position`,
 					e.id,
 					Number(phase === "after" && externalViewer(res)),
 				)
@@ -326,7 +353,7 @@ contests.get("/contests/:cid", (req, res) => {
 			phase === "after" && !!one("SELECT 1 FROM rated_contests WHERE contest=? AND dirty=1", e.id),
 		jobs: mine
 			? all(
-					`SELECT j.id,j.problem,u.name,j.state,unixepoch(j.created)-? AS elapsedSeconds,json_extract(j.result,'$.verdict') AS verdict,json_extract(j.result,'$.failedCase') AS failedCase,json_extract(j.result,'$.scoring.score') AS score FROM contest_jobs cj JOIN jobs j ON j.id=cj.job JOIN users u ON u.id=j.user
+					`SELECT j.id,p.number AS problem,u.name,j.state,unixepoch(j.created)-? AS elapsedSeconds,json_extract(j.result,'$.verdict') AS verdict,json_extract(j.result,'$.failedCase') AS failedCase,json_extract(j.result,'$.scoring.score') AS score FROM contest_jobs cj JOIN jobs j ON j.id=cj.job JOIN problems p ON p.id=j.problem JOIN users u ON u.id=j.user
 			WHERE cj.entry=? AND j.kind='submit' ORDER BY j.id DESC`,
 					e.start,
 					mine.id,

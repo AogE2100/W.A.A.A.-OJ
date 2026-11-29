@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { navigate } from "../router.ts";
 import type { Pages } from "../types/page.ts";
 import { computed, inject, ref, type ComputedRef } from "vue";
 import { submissionLanguages } from "../../shared/problem.ts";
@@ -34,7 +35,7 @@ async function submitAnswers(event: SubmitEvent) {
 			},
 		);
 		if (!response.ok) throw new Error(await response.text());
-		location.assign("/jobs/" + (await response.json()).job);
+		await navigate("/jobs/" + (await response.json()).job);
 	} catch (e) {
 		fileError.value = e instanceof Error ? e.message : String(e);
 	} finally {
@@ -88,7 +89,7 @@ async function loadSource(event: Event) {
 			<p v-if="fileError" role="alert">{{ fileError }}</p>
 			<button :disabled="loading">{{ loading ? "上传中" : "提交答案" }}</button>
 		</form>
-		<Form v-else :target="'/p/' + p.id + contestQuery" enctype="multipart/form-data">
+		<Form inline-feedback v-else :target="'/p/' + p.id + contestQuery" enctype="multipart/form-data">
 			<input type="hidden" name="version" :value="p.published" />
 			<label
 				>提交语言<select name="language">

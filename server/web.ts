@@ -2,6 +2,7 @@ import { personalRating, settleRatings } from "./rating.ts";
 import { open } from "node:fs/promises";
 import express, { type Request, type Response, type NextFunction } from "express";
 import multer from "multer";
+import sharp from "sharp";
 import cookieSession from "cookie-session";
 import { randomBytes } from "node:crypto";
 import {
@@ -55,6 +56,10 @@ const multipart = multer({
 const smallMultipart = multipart.fields(
 	["archive", "attachment", "cpp"].map((name) => ({ name, maxCount: 1 })),
 );
+const avatarMultipart = multer({
+	storage: multer.memoryStorage(),
+	limits: { files: 1, fileSize: 4 * 1024 ** 2, fields: 1, fieldSize: 256, parts: 3 },
+}).single("avatar");
 const codeMultipart = multer({
 	defParamCharset: "utf8",
 	preservePath: true,
@@ -66,19 +71,20 @@ const codeMultipart = multer({
 ]);
 const streamsPoint = (req: Request) =>
 	/^\/(?:api\/)?(?:studio\/\d+\/points|p\/\d+\/answers\/\d+)\/?$/.test(req.path);
-app.use((req, res, next) =>
-	streamsPoint(req)
+app.use((req, res, next) => {
+	if (/^\/(?:api\/)?options\/avatar\/?$/.test(req.path)) return avatarMultipart(req, res, next);
+	return streamsPoint(req)
 		? next()
 		: /^\/(?:api\/)?(?:p\/\d+|studio\/\d+\/program)\/?$/.test(req.path)
 			? codeMultipart(req, res, next)
-			: smallMultipart(req, res, next),
-);
+			: smallMultipart(req, res, next);
+});
 app.use((req, res, next) => {
 	// Each password hash has a fresh random salt. Its salt identifies the login
 	// generation without putting a password verifier in the signed cookie.
 	const user = req.session!.uid
 		? one(
-				"SELECT id,name,admin,author,external FROM users WHERE id=? AND substr(password,1,instr(password,':')-1)=?",
+				"SELECT id,name,admin,author,external,EXISTS(SELECT 1 FROM user_avatars WHERE user=users.id) AS hasAvatar FROM users WHERE id=? AND substr(password,1,instr(password,':')-1)=?",
 				req.session!.uid,
 				req.session!.passwordSalt ?? "",
 			)
@@ -109,7 +115,14 @@ routes.use((req, res, next) => {
 		(path === "/problems" && (req.method === "GET" || req.method === "HEAD")) ||
 		/^\/contests(?:\/|$)/.test(path) ||
 		/^\/(?:teams|lists)(?:\/\d+)?$/.test(path) ||
-		["/help", "/profile", "/options", "/options/username", "/options/password"].includes(path) ||
+		[
+			"/help",
+			"/profile",
+			"/options",
+			"/options/username",
+			"/options/password",
+			"/options/avatar",
+		].includes(path) ||
 		/^\/account\/(login|register|logout)$/.test(path)
 	)
 		return next();
@@ -135,7 +148,7 @@ routes.use((_req, _res, next) => {
 	next();
 });
 function problem(pid: number, res: Response, privateView = false) {
-	const p = one("SELECT * FROM problems WHERE id=?", pid) ?? reject("没有这道题", 404);
+	const p = one("SELECT * FROM problems WHERE id=? AND deleted=0", pid) ?? reject("没有这道题", 404);
 	if (privateView) {
 		const uid = logged(res),
 			u = res.locals.g.user;
@@ -167,16 +180,15 @@ routes.get("/profile", (_req, res) => {
 	const uid = logged(res);
 	page(res, "profile", {
 		rating: personalRating(uid),
-		info: one("SELECT motto,email,blog FROM user_profiles WHERE user=?", uid) ?? {
+		info: one("SELECT motto,email FROM user_profiles WHERE user=?", uid) ?? {
 			motto: "",
 			email: "",
-			blog: "",
 		},
 		problems: all(
-			`SELECT p.id, json_extract(v.data,'$.difficulty') AS difficulty,
+			`SELECT p.number AS id, json_extract(v.data,'$.difficulty') AS difficulty,
 				max(CASE WHEN j.state='done' AND json_extract(j.result,'$.verdict')='AC' THEN 1 ELSE 0 END) AS solved
 			FROM jobs j JOIN problems p ON p.id=j.problem JOIN versions v ON v.id=p.published
-			WHERE j.user=? AND j.kind='submit' AND (?=0 OR p.external_open=1) GROUP BY p.id ORDER BY p.id`,
+			WHERE j.user=? AND j.kind='submit' AND (?=0 OR p.external_open=1) GROUP BY p.id ORDER BY p.number`,
 			uid,
 			Number(externalViewer(res)),
 		),
@@ -187,18 +199,14 @@ routes.post("/profile", (req, res) => {
 	const uid = logged(res);
 	const motto = bounded(req.body.motto).trim();
 	const email = bounded(req.body.email).trim();
-	const blog = bounded(req.body.blog).trim();
-	if (motto.length > 120 || email.length > 254 || blog.length > 500) reject("资料内容过长");
+	if (motto.length > 120 || email.length > 254) reject("资料内容过长");
 	if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) reject("邮箱格式无效");
-	if (blog && !["http:", "https:"].includes(URL.parse(blog)?.protocol ?? ""))
-		reject("博客地址须为 HTTP 或 HTTPS 网址");
 	run(
-		`INSERT INTO user_profiles(user,motto,email,blog) VALUES(?,?,?,?)
-		ON CONFLICT(user) DO UPDATE SET motto=excluded.motto,email=excluded.email,blog=excluded.blog`,
+		`INSERT INTO user_profiles(user,motto,email) VALUES(?,?,?)
+		ON CONFLICT(user) DO UPDATE SET motto=excluded.motto,email=excluded.email`,
 		uid,
 		motto,
 		email,
-		blog,
 	);
 	res.redirect(303, "/profile");
 });
@@ -207,6 +215,31 @@ function accountName(value: unknown) {
 	if (!name || name.length > 48) reject("用户名须为 1 至 48 个字符");
 	return name;
 }
+routes.get("/options/avatar", (_req, res) => {
+	const row = one("SELECT image FROM user_avatars WHERE user=?", logged(res));
+	if (!row) reject("尚未设置头像", 404);
+	res.type("image/webp").send(Buffer.from(row.image as Uint8Array));
+});
+routes.post("/options/avatar", async (req, res) => {
+	const uid = logged(res);
+	if (!req.file?.size) reject("请选择头像图片");
+	let avatar: Buffer;
+	try {
+		const image = sharp(req.file.buffer, { limitInputPixels: 32_000_000, failOn: "warning" });
+		const { format } = await image.metadata();
+		if (!["jpeg", "png", "webp"].includes(format)) reject("请选择 JPG、PNG 或 WebP 图片");
+		avatar = await image.rotate().resize(192, 192, { fit: "cover" }).webp().toBuffer();
+	} catch (error) {
+		if (error instanceof ProblemError) throw error;
+		reject("无法读取图片，请选择有效且不超过 3200 万像素的图片");
+	}
+	run(
+		"INSERT INTO user_avatars(user,image) VALUES(?,?) ON CONFLICT(user) DO UPDATE SET image=excluded.image",
+		uid,
+		avatar,
+	);
+	res.redirect(303, "/options");
+});
 routes.post("/options/username", (req, res) => {
 	const uid = logged(res);
 	const name = accountName(req.body.name);
@@ -281,11 +314,11 @@ routes.get("/help", (_req, res) => page(res, "help", {}));
 routes.use(contests, teamsLists);
 function submissionHistory(uid: number, limit = -1) {
 	return all(
-		`SELECT j.id, j.problem, j.version, j.state, e.contest, strftime('%Y-%m-%dT%H:%M:%SZ', j.created) AS created,
+		`SELECT j.id, p.number AS problem, j.version, j.state, e.contest, strftime('%Y-%m-%dT%H:%M:%SZ', j.created) AS created,
 				json_extract(j.result, '$.verdict') AS verdict, json_extract(j.result, '$.failedCase') AS failedCase, json_extract(j.result, '$.scoring.score') AS score,
 				coalesce(nullif(json_extract(v.data, '$.' || json_extract(v.data, '$.default') || '.title'), ''),
 					nullif(json_extract(v.data, '$.zh.title'), ''), nullif(json_extract(v.data, '$.en.title'), '')) AS title
-			FROM jobs j LEFT JOIN versions v ON v.id=j.version LEFT JOIN contest_jobs cj ON cj.job=j.id LEFT JOIN contest_entries e ON e.id=cj.entry
+			FROM jobs j JOIN problems p ON p.id=j.problem LEFT JOIN versions v ON v.id=j.version LEFT JOIN contest_jobs cj ON cj.job=j.id LEFT JOIN contest_entries e ON e.id=cj.entry
 			WHERE j.user=? AND j.kind='submit' ORDER BY created DESC, j.id DESC LIMIT ?`,
 		uid,
 		limit,
@@ -334,7 +367,7 @@ routes.get("/", (req, res) => {
 			external,
 		),
 		problems: all(
-			`SELECT p.id,${versionTitle} AS title,json_extract(v.data,'$.difficulty') AS difficulty
+			`SELECT p.number AS id,${versionTitle} AS title,json_extract(v.data,'$.difficulty') AS difficulty
 			FROM problems p JOIN versions v ON v.id=p.published
 			WHERE ?=0 OR p.external_open=1 ORDER BY v.id DESC LIMIT 5`,
 			external,
@@ -362,7 +395,7 @@ routes.get("/problems", (req, res) => {
 			max(state='done' AND json_extract(result,'$.verdict')='AC') AS solved
 		FROM jobs WHERE user=? AND kind='submit' GROUP BY problem
 	)
-	SELECT p.id, json_extract(v.data,'$.zh.title') AS zh, json_extract(v.data,'$.en.title') AS en,
+	SELECT p.number AS id, json_extract(v.data,'$.zh.title') AS zh, json_extract(v.data,'$.en.title') AS en,
 		json_extract(v.data,'$.default') AS defaultLang, json_extract(v.data,'$.tags') AS tags,
 		s.total, s.accepted, mine.solved,
 		CASE WHEN mine.solved THEN 'AC'
@@ -373,7 +406,7 @@ routes.get("/problems", (req, res) => {
 		json_extract(latest.result,'$.scoring.score') AS score
 	FROM problems p JOIN versions v ON v.id=p.published LEFT JOIN submissions s ON s.problem=p.id
 	LEFT JOIN mine ON mine.problem=p.id LEFT JOIN jobs latest ON latest.id=mine.latest_id
-	WHERE ?=0 OR p.external_open=1 ORDER BY p.id`,
+	WHERE ?=0 OR p.external_open=1 ORDER BY p.number`,
 		uid,
 		Number(externalViewer(res)),
 	);
@@ -486,8 +519,8 @@ routes.get("/studio", (_req, res) => {
 	const uid = authorId(res);
 	page(res, "author", {
 		problems: all(
-			`SELECT id, modified_at AS modifiedAt, coalesce(nullif(json_extract(draft, '$.' || json_extract(draft,'$.default') || '.title'), ''), nullif(json_extract(draft,'$.zh.title'), ''), nullif(json_extract(draft,'$.en.title'), ''), '未命名题目') AS title
-			FROM problems WHERE owner=? OR ? ORDER BY id DESC`,
+			`SELECT id,number,rev, modified_at AS modifiedAt, coalesce(nullif(json_extract(draft, '$.' || json_extract(draft,'$.default') || '.title'), ''), nullif(json_extract(draft,'$.zh.title'), ''), nullif(json_extract(draft,'$.en.title'), ''), '未命名题目') AS title
+			FROM problems WHERE deleted=0 AND (owner=? OR ?) ORDER BY id DESC`,
 			uid,
 			res.locals.g.user.admin,
 		),
@@ -502,17 +535,34 @@ routes.post("/problems", (req, res) => {
 	).lastInsertRowid;
 	res.redirect(303, "/studio/" + id);
 });
+routes.post("/studio/:pid/delete", (req, res) => {
+	tx(() => {
+		const p = problem(Number(req.params.pid), res, true);
+		if (p.number || p.published) reject("已发布或已用于比赛的题目不能删除", 409);
+		if (String(p.rev) !== req.body.rev) reject("草稿已更新，请刷新后再删除", 409);
+		run("DELETE FROM studio_stages WHERE problem=?", p.id);
+		run("DELETE FROM studio_commits WHERE problem=?", p.id);
+		run("UPDATE problems SET deleted=1,draft='{}' WHERE id=?", p.id);
+	});
+	res.redirect(303, "/studio");
+});
 routes.get("/studio/:pid", (req, res) => {
 	const p = problem(Number(req.params.pid), res, true);
 	page(res, "studio", {
-		p: { id: p.id, rev: p.rev, published: p.published },
+		p: {
+			id: p.id,
+			number: p.number,
+			rev: p.rev,
+			published: p.published,
+			revision: one("SELECT count(*) AS n FROM jobs WHERE problem=? AND kind='verify'", p.id)!.n,
+		},
 		d: draftOf(p.draft),
 		submissions: all(
 			"SELECT id,state,json_extract(result,'$.verdict') AS verdict, json_extract(result,'$.failedCase') AS failedCase, json_extract(result,'$.scoring.score') AS score, version IS NOT NULL AS material FROM jobs WHERE kind='submit' AND problem=? ORDER BY id DESC LIMIT 30",
 			p.id,
 		),
 		reports: all(
-			"SELECT id,rev,state,json_extract(result,'$.verdict') AS verdict, verified IS NOT NULL AS passed FROM jobs WHERE problem=? AND kind='verify' ORDER BY id DESC LIMIT 30",
+			"SELECT id,rev,row_number() OVER (ORDER BY id) AS revision,state,json_extract(result,'$.verdict') AS verdict, verified IS NOT NULL AS passed FROM jobs WHERE problem=? AND kind='verify' ORDER BY id DESC LIMIT 30",
 			p.id,
 		),
 	});
@@ -710,7 +760,7 @@ routes.post(["/studio/:pid", "/studio/:pid/program"], async (req, res) => {
 			if (!p.published && reserved(pid)) reject("赛题将在比赛结束后自动公开", 409);
 			const version = verifiedVersion(pid, Number(p.rev), Number(f.report) || -1);
 			run("UPDATE problems SET modified_at=unixepoch(),published=? WHERE id=?", version, pid);
-			return "/p/" + pid;
+			return "/p/" + one("SELECT number FROM problems WHERE id=?", pid)!.number;
 		}
 
 		const files = Object.fromEntries(Object.entries(req.files ?? {}).map(([k, v]) => [k, v[0]]));
@@ -726,7 +776,7 @@ routes.get("/studio/:pid/preview", (req, res) => {
 		d = draftOf(p.draft);
 	page(res, "problem", {
 		lang: req.query.lang === "zh" || req.query.lang === "en" ? req.query.lang : d.default,
-		p: { id: p.id, published: p.published },
+		p: { id: p.id, number: p.number, published: p.published },
 		d: {
 			time: d.time,
 			memory: d.memory,
@@ -738,9 +788,14 @@ routes.get("/studio/:pid/preview", (req, res) => {
 		preview: true,
 	});
 });
+function publicProblemId(value: unknown) {
+	return Number(
+		one("SELECT id FROM problems WHERE number=?", Number(value))?.id ?? reject("没有这道题", 404),
+	);
+}
 routes.post("/p/:pid/access", (req, res) => {
 	if (!res.locals.g.user?.admin) reject("只有管理员可以更改题目开放范围", 403);
-	const pid = Number(req.params.pid);
+	const pid = publicProblemId(req.params.pid);
 	tx(() => {
 		if (problemAccessLocked(pid)) reject("对外比赛结束前，赛题开放范围由比赛统一决定", 409);
 		if (
@@ -752,10 +807,10 @@ routes.post("/p/:pid/access", (req, res) => {
 		)
 			reject("没有这道题", 404);
 	});
-	res.redirect(303, "/p/" + pid);
+	res.redirect(303, "/p/" + req.params.pid);
 });
 routes.get(["/p/:pid", "/p/:pid/submit"], (req, res) => {
-	const p = problem(Number(req.params.pid), res);
+	const p = problem(publicProblemId(req.params.pid), res);
 	const submitting = req.path.replace(/\/$/, "").endsWith("/submit");
 	const contest = contestAccess(req.query.contest, Number(p.id), res, submitting);
 	if (contest) p.published = contest.version;
@@ -763,7 +818,7 @@ routes.get(["/p/:pid", "/p/:pid/submit"], (req, res) => {
 	const d = draftOf(one("SELECT data FROM versions WHERE id=?", p.published)!.data);
 	const t = localized(d, req.query.lang);
 	const summary = {
-		id: p.id,
+		id: p.number,
 		published: p.published,
 		contest: contest?.id,
 		archive: contest?.archive,
@@ -832,8 +887,8 @@ function publishedAnswers(pid: number, version: string, res: Response, req: Requ
 	return { draft, rev: v.rev, contest };
 }
 routes.get(["/p/:pid/attachments/:version/:digest", "/studio/:pid/attachments/:digest"], (req, res) => {
-	const pid = Number(req.params.pid);
 	const preview = req.path.startsWith("/studio/");
+	const pid = preview ? Number(req.params.pid) : publicProblemId(req.params.pid);
 	const p = problem(pid, res, preview);
 	let raw = p.draft;
 	if (!preview) {
@@ -854,7 +909,7 @@ routes.get(["/p/:pid/attachments/:version/:digest", "/studio/:pid/attachments/:d
 		.send(Buffer.from(blob.bytes as Uint8Array));
 });
 routes.get("/p/:pid/inputs/:version/:key", (req, res) => {
-	const { draft } = publishedAnswers(Number(req.params.pid), req.params.version, res, req);
+	const { draft } = publishedAnswers(publicProblemId(req.params.pid), req.params.version, res, req);
 	const id = key(req.params.key);
 	const point = draft.cases[id] ?? reject("测试点不存在", 404);
 	if (point.inFile) return res.download(path.join(home, "points", point.inFile), id + ".in");
@@ -862,7 +917,7 @@ routes.get("/p/:pid/inputs/:version/:key", (req, res) => {
 });
 routes.post("/p/:pid/answers/:version", async (req, res) => {
 	const uid = logged(res),
-		pid = Number(req.params.pid),
+		pid = publicProblemId(req.params.pid),
 		version = req.params.version;
 	const { draft } = publishedAnswers(pid, version, res, req);
 	const dir = path.join(home, "points", String(pid));
@@ -903,7 +958,7 @@ routes.post("/p/:pid/answers/:version", async (req, res) => {
 routes.post("/p/:pid", (req, res) => {
 	const uid = logged(res);
 	const id = tx(() => {
-		const p = problem(Number(req.params.pid), res);
+		const p = problem(publicProblemId(req.params.pid), res);
 		const contest = contestAccess(req.query.contest, Number(p.id), res, true);
 		if (contest) p.published = contest.version;
 		if (!p.published) reject("题目未发布", 404);
@@ -1025,13 +1080,15 @@ routes.get("/jobs/:jid", (req, res) => {
 						run: process.env.OJ_SELFTEST_METRICS === "1" ? raw.run : undefined,
 					}),
 				};
-	const owner = one("SELECT owner FROM problems WHERE id=?", j.problem);
+	const owner = one("SELECT owner,number FROM problems WHERE id=?", j.problem);
 	const maintain =
 		!externalViewer(res) &&
 		(res.locals.g.user.admin || (res.locals.g.user.author && owner?.owner === uid));
 	page(res, "job", {
 		j: {
 			...job,
+			problem: ["verify", "trial"].includes(String(j.kind)) ? j.problem : owner?.number,
+			number: owner?.number,
 			contest: participation?.contest,
 			judgement: judgement?.id,
 			canRejudge: !!(j.kind === "submit" && j.state === "done" && j.version && maintain),

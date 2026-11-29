@@ -1,6 +1,8 @@
 # 发布与部署
 
-推送 `v1.2.3` 这类稳定版本标签会构建、测试并发布 Ubuntu 24.04 x86-64 整套运行包。`v1.2.3-split` 进入分包工作流，同一次构建会额外生成独立 OJ 包和独立评测包。为一次发布任选其中一种标签。两种入口共用发布逻辑，各创建一条与标签同名的 GitHub Release，随后部署同一份整套产物。部署失败可以在 Actions 中重试失败的作业。校验文件与包一同发布。
+推送到 `main` 会运行检查、构建和打包测试，通过后直接将本次构建的整包部署到生产站，无需版本标签。生产部署串行执行。如果等待期间 `main` 已更新，旧提交会跳过上线。其他分支的推送会运行检查并编译评测器。
+
+推送 `v1.2.3` 这类稳定版本标签会创建同名 GitHub Release，提供 Ubuntu 24.04 x86-64 整套运行包及校验文件。`v1.2.3-split` 标签会额外发布独立 OJ 包和独立评测包。标签发布和生产部署分别由各自的推送触发。
 
 ## 使用发布包
 
@@ -42,7 +44,7 @@ sudo nginx -t && sudo systemctl reload nginx
 
 3. 使用 `sudo visudo -f /etc/sudoers.d/waaa-deploy` 授予部署用户重启这两个单元的权限，例如 `deploy ALL=(root) NOPASSWD: /usr/bin/systemctl restart waaa-web.service catsilicide.service`。更新 Nginx 或 unit 模板时由管理员重新安装并校验。
 4. 在 OJ 仓库的 GitHub Actions Secrets 中配置 `SERVER_HOST`、`SERVER_USER` 和 `SERVER_SSH_KEY`。使用非 22 端口时还需配置 `SERVER_PORT`。这四项与 cafe 部署工作流同名，SSH 和 SCP 均使用 `StrictHostKeyChecking=no`。`SERVER_HOST` 填写 runner 能直连的主机地址。
-5. 标签部署会在 `/var/www/oj/releases/` 解包并校验，切换 `current`，重启服务并检查 Web 和 worker。升级前备份持久目录。健康检查失败时脚本尝试切回上一个程序目录。初次上线后以 waaa 账号初始化管理员。
+5. 生产部署会在 `/var/www/oj/releases/` 解包并校验，切换 `current`，重启服务并检查 Web 和 worker。升级前备份持久目录。健康检查失败时脚本尝试切回上一个程序目录。初次上线后以 waaa 账号初始化管理员。
 
 ```sh
 sudo -u waaa env OJ_HOME=/var/lib/waaa-oj /var/www/oj/current/oj/bin/node /var/www/oj/current/oj/server/admin.ts admin

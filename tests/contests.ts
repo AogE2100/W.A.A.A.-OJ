@@ -104,11 +104,11 @@ try {
 	assert.equal((await guest.get("")).problems.length, 0);
 	assert.deepEqual(
 		(await insider.get("")).problems.map((p: { id: number }) => p.id),
-		[1],
+		[1000],
 	);
-	await outsider.get("p/1", "denied");
-	await outsider.get("p/1/submit", "denied");
-	await outsider.post("p/1", { code: "int main(){}" }, "denied");
+	await outsider.get("p/1000", "denied");
+	await outsider.get("p/1000/submit", "denied");
+	await outsider.post("p/1000", { code: "int main(){}" }, "denied");
 	const options = await outsider.get("options");
 	assert.equal(options.invite, undefined);
 	assert.equal(options.externalInvite, undefined);
@@ -122,7 +122,7 @@ try {
 		await member.post("teams", { action: "accept", team });
 	}
 	assert.equal((await member.get("teams")).teams.length, 2);
-	const form = { title: "练习", problems: "P1" };
+	const form = { title: "练习", problems: "P1000" };
 	await cap.post("lists", form, "denied");
 	await author.post("lists", form);
 	await cap.post("lists", { ...form, team: 1 });
@@ -150,12 +150,12 @@ try {
 	await cap.post("lists/2", { ...form, rev: 1 });
 	await cap.post("lists/2", { ...form, rev: 1 }, 409);
 	const now = Math.floor(Date.now() / 1000);
-	const contest = { name: "校赛", starts: now + 3600, ends: now + 14400, freeze: 5, problems: "1 2 3" };
+	const contest = { name: "校赛", starts: now + 3600, ends: now + 14400, freeze: 5, studioIds: "1 2 3" };
 	await author.post("contests", contest, "denied");
 	await admin.post("contests", contest, 400);
 	await admin.post("contests", { ...contest, externalOpen: "other" }, 400);
 	await admin.post("contests", { ...contest, externalOpen: "1", rated: "1" });
-	await admin.post("contests", { ...contest, name: "内部训练", problems: "1", externalOpen: "0" });
+	await admin.post("contests", { ...contest, name: "内部训练", problems: "1000", externalOpen: "0" });
 	assert.deepEqual(
 		(await guest.get("")).contests.map((c: { id: number }) => c.id),
 		[1],
@@ -177,7 +177,7 @@ try {
 	await outsider.post("lists", { ...form, team: outsideTeam }, 400);
 	await outsider.post("lists", form, "denied");
 
-	await admin.post("p/1/access", { externalOpen: "1" }, 409);
+	await admin.post("p/1000/access", { externalOpen: "1" }, 409);
 	assert.equal((await guest.get("contests/1")).problems.length, 0);
 	await member.post("contests/1/register", { team: 1 }, "denied");
 	assert.deepEqual(
@@ -191,22 +191,22 @@ try {
 	await solo.post("contests/1/register", {});
 	assert.equal(one("SELECT count(*) AS n FROM contest_entries")!.n, 2);
 	await outsider.post("contests/1/register", {});
-	await outsider.get("p/1?contest=1", "denied");
+	await outsider.get("p/1000?contest=1", "denied");
 	await outsider.get("teams");
 	await member.post("teams", { action: "leave", team: 1 });
 	await member.get("lists/2", "denied");
 	await member.post(memberList, { ...form, rev: 3, visibility: "public" }, "denied");
 	assert.equal((await member.get("contests/1")).members.length, 2);
-	await member.get("p/2?contest=1", "denied");
-	await guest.get("p/2", "denied");
+	await member.get("p/1001?contest=1", "denied");
+	await guest.get("p/1001", "denied");
 	assert.equal((await guest.get("problems")).items.length, 0);
 	run("UPDATE contests SET starts_at=? WHERE id=1", now - 3600);
 	run("UPDATE contest_settings SET ends_at=? WHERE contest=1", now + 120);
-	const problem = (await member.get("p/2?contest=1")).p;
-	await guest.get("p/2?contest=1", "denied");
-	const submit = (await member.get("p/2/submit?contest=1")).p;
+	const problem = (await member.get("p/1001?contest=1")).p;
+	await guest.get("p/1001?contest=1", "denied");
+	const submit = (await member.get("p/1001/submit?contest=1")).p;
 	assert.equal(submit.published, problem.published);
-	const jobUrl = await member.post("p/2?contest=1", {
+	const jobUrl = await member.post("p/1001?contest=1", {
 		version: problem.published,
 		language: "c",
 		code: '#include <stdio.h>\nint main(){puts("5");}',
@@ -236,25 +236,31 @@ try {
 	assert.equal(c.standings[0].solved, 0);
 	assert.equal(c.jobs.length, 4);
 	assert.equal(c.jobs[0].elapsedSeconds, 7 * 60);
-	await outsider.get("p/1/submit?contest=1");
-	await outsider.get("p/1?contest=999", "denied");
+	await outsider.get("p/1000/submit?contest=1");
+	await outsider.get("p/1000?contest=999", "denied");
 	await outsider.get("jobs/" + jobId, "denied");
-	const answers = (await member.get("p/3/submit?contest=1")).p;
-	assert.equal((await member.http.get("p/3/inputs/" + answers.published + "/1?contest=1")).status(), 200);
-	const upload = await member.http.post("p/3/answers/" + answers.published + "?contest=1", {
+	const answers = (await member.get("p/1002/submit?contest=1")).p;
+	assert.equal(
+		(await member.http.get("p/1002/inputs/" + answers.published + "/1?contest=1")).status(),
+		200,
+	);
+	const upload = await member.http.post("p/1002/answers/" + answers.published + "?contest=1", {
 		headers: { "X-CSRF-Token": member.csrf },
 		multipart: { answers: { name: "1.out", mimeType: "text/plain", buffer: Buffer.from("5") } },
 	});
 	assert.equal(upload.status(), 201, await upload.text());
 	assert.equal(all("SELECT * FROM contest_jobs").length, 5);
-	const externalJob = await outsider.post("p/2?contest=1", {
+	const externalJob = await outsider.post("p/1001?contest=1", {
 		version: problem.published,
 		language: "c",
 		code: "int main(){}",
 	});
 	assert.equal((await outsider.get(externalJob.slice(1))).j.contest, 1);
-	await outsider.get("p/3/inputs/" + answers.published + "/1", "denied");
-	assert.equal((await outsider.http.get("p/3/inputs/" + answers.published + "/1?contest=1")).status(), 200);
+	await outsider.get("p/1002/inputs/" + answers.published + "/1", "denied");
+	assert.equal(
+		(await outsider.http.get("p/1002/inputs/" + answers.published + "/1?contest=1")).status(),
+		200,
+	);
 	run(
 		"UPDATE jobs SET state='done',result=? WHERE id=?",
 		JSON.stringify({ verdict: "WA" }),
@@ -280,8 +286,8 @@ try {
 	assert.equal(c.standings[0].penalty, 132);
 	assert.equal(c.problems.length, 3);
 	assert.equal((await guest.get("problems")).items.length, 3);
-	await guest.get("p/2");
-	await member.post("p/2?contest=1", { version: problem.published, code: "int main(){}" }, "denied");
+	await guest.get("p/1001");
+	await member.post("p/1001?contest=1", { version: problem.published, code: "int main(){}" }, "denied");
 	assert.equal((await cap.get("profile")).contests[0].place, 1);
 	assert.equal((await member.get("profile")).contests[0].rating, 1520);
 	assert.equal((await cap.get("profile")).rating, 1512);
@@ -289,8 +295,8 @@ try {
 	assert.equal((await solo.get("profile")).contests[0].rating, null);
 	assert.equal(c.standings[0].rating, 1500);
 	assert.equal(c.standings[0].delta, 16);
-	await outsider.get("p/2");
-	const practice = await outsider.post("p/2", {
+	await outsider.get("p/1001");
+	const practice = await outsider.post("p/1001", {
 		version: problem.published,
 		language: "c",
 		code: "int main(){}",
@@ -302,37 +308,42 @@ try {
 		[outsider, 0],
 	] as const) {
 		const problems = (await viewer.get("profile")).problems;
-		assert.equal(problems.find((p: { id: number }) => p.id === 2)?.solved, solved);
+		assert.equal(problems.find((p: { id: number }) => p.id === 1001)?.solved, solved);
 	}
 	assert.equal(practiceResult.j.contest, undefined);
 	assert.ok(practiceResult.r.run.memoryKiB > 0 && practiceResult.r.run.cpuSeconds >= 0);
 	for (const actor of [author, outsider, guest])
-		await actor.post("p/2/access", { externalOpen: "0" }, "denied");
+		await actor.post("p/1001/access", { externalOpen: "0" }, "denied");
 	const externalList = (
-		await outsider.post("lists", { ...form, team: mixedTeam, visibility: "public", problems: "2 1" })
+		await outsider.post("lists", {
+			...form,
+			team: mixedTeam,
+			visibility: "public",
+			problems: "1001 1000",
+		})
 	).slice(1);
 	assert.equal((await guest.get(externalList)).problems.length, 2);
-	await admin.post("p/2/access", { externalOpen: "0" });
+	await admin.post("p/1001/access", { externalOpen: "0" });
 	assert.equal((await outsider.get("problems")).total, 2);
-	await outsider.get("p/2?contest=1", "denied");
-	await outsider.get("p/2", "denied");
-	await guest.get("p/2", "denied");
+	await outsider.get("p/1001?contest=1", "denied");
+	await outsider.get("p/1001", "denied");
+	await guest.get("p/1001", "denied");
 	assert.deepEqual(
 		(await outsider.get("contests/1")).problems.map((p: { id: number }) => p.id),
-		[1, 3],
+		[1000, 1002],
 	);
 	assert.equal((await outsider.get(externalList)).problems.length, 1);
 	await outsider.post(externalList, { ...form, rev: 1, visibility: "private" });
 	assert.deepEqual(
 		(await insider.get(externalList)).problems.map((p: { id: number }) => p.id),
-		[2, 1],
+		[1001, 1000],
 	);
 	await guest.get(externalList, "denied");
 	console.log("PASS 成员创建、公开与收回、队外和游客访问、外部队员及题目权限");
-	await insider.get("p/2");
-	await admin.post("p/2/access", { externalOpen: "1" });
+	await insider.get("p/1001");
+	await admin.post("p/1001/access", { externalOpen: "1" });
 	assert.equal((await outsider.get("problems")).total, 3);
-	await outsider.get("p/2");
+	await outsider.get("p/1001");
 	// The second lineup is identical to the first one despite using a brand new team.
 	await cap.post("teams", { action: "create", name: "重组" });
 	const remake = Number(one("SELECT id FROM teams WHERE name='重组'")!.id);
@@ -342,7 +353,7 @@ try {
 	await admin.post("contests", {
 		...contest,
 		name: "重组后比赛",
-		problems: "1",
+		problems: "1000",
 		externalOpen: "1",
 		rated: "1",
 	});
@@ -404,7 +415,7 @@ try {
 	await cap.get("teams/" + remake, "denied");
 	await solo.post("teams/" + remake, { action: "accept" }, "handled");
 	assert.ok(!(await solo.get("teams")).teams.some((team: { id: number }) => team.id === remake));
-	await cap.post("lists", { title: "已解散队伍", problems: "1", team: remake }, "denied");
+	await cap.post("lists", { title: "已解散队伍", problems: "1000", team: remake }, "denied");
 	assert.ok(!(await cap.get("teams")).teams.some((t: { id: number }) => t.id === remake));
 	assert.equal((await cap.get("contests/3")).members.length, 2);
 	assert.equal((await cap.get("profile")).rating, 1500);
@@ -432,14 +443,14 @@ try {
 		...contest,
 		name: "审批回归",
 		externalOpen: "0",
-		problems: "1",
+		problems: "1000",
 		moderated: "1",
 	});
 	const cid = Number(moderated.split("/").at(-1)),
 		path = moderated.slice(1),
 		manage = path + "/registrations";
 	run("UPDATE problems SET published=1 WHERE id=1");
-	const download = "p/1/attachments/" + locked + "/" + digest + "?name=guide.txt&contest=" + cid;
+	const download = "p/1000/attachments/" + locked + "/" + digest + "?name=guide.txt&contest=" + cid;
 	await solo.post(path + "/register", {});
 	assert.equal((await solo.get(path)).mine.status, "pending");
 	await solo.get(manage, "denied");
@@ -447,12 +458,12 @@ try {
 	assert.equal(entry.roster, "solo");
 	await solo.post(manage + "/" + entry.id, { action: "approve" }, "denied");
 	run("UPDATE contests SET starts_at=unixepoch()-60 WHERE id=?", cid);
-	await solo.get("p/1?contest=" + cid, "denied");
+	await solo.get("p/1000?contest=" + cid, "denied");
 	await solo.get(download, "denied");
 	assert.equal((await solo.get(path)).standings.length, 0);
 	await admin.post(manage + "/" + entry.id, { action: "approve" });
-	const pv = (await solo.get("p/1/submit?contest=" + cid)).p.published;
-	const submitted = await solo.post("p/1?contest=" + cid, {
+	const pv = (await solo.get("p/1000/submit?contest=" + cid)).p.published;
+	const submitted = await solo.post("p/1000?contest=" + cid, {
 		version: pv,
 		language: "c",
 		code: "int main(){}",
@@ -472,7 +483,7 @@ try {
 		assert.deepEqual((await solo.get(submitted.slice(1))).r.run, show ? metrics : undefined);
 	}
 	await admin.post(manage + "/" + entry.id, { action: "cancel" });
-	await solo.post("p/1?contest=" + cid, { version: pv, code: "int main(){}" }, "denied");
+	await solo.post("p/1000?contest=" + cid, { version: pv, code: "int main(){}" }, "denied");
 	assert.equal((await solo.get(path)).mine.status, "cancelled");
 	await solo.get(download, "denied");
 	assert.equal((await solo.get(path)).standings.length, 0);

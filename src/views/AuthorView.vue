@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import type { Pages } from "../types/page.ts";
 import Form from "../components/ActionForm.vue";
+function confirmDelete(event: Event, title: string) {
+	if (!window.confirm(`删除草稿「${title}」？删除后无法恢复。`)) {
+		event.preventDefault();
+		event.stopImmediatePropagation();
+	}
+}
 defineProps<Pages["author"]>();
 const dateFormat = new Intl.DateTimeFormat("zh-CN", {
 	year: "numeric",
@@ -15,7 +21,7 @@ const dateFormat = new Intl.DateTimeFormat("zh-CN", {
 <template>
 	<div class="page-title section-bar">
 		<h1>出题</h1>
-		<Form target="/problems"><button>新建题目</button></Form>
+		<Form inline-feedback target="/problems"><button>新建题目</button></Form>
 	</div>
 	<section class="sheet">
 		<h2>可维护的题目</h2>
@@ -30,7 +36,7 @@ const dateFormat = new Intl.DateTimeFormat("zh-CN", {
 			</thead>
 			<tbody>
 				<tr v-for="p in problems" :key="p.id">
-					<td>P{{ p.id }}</td>
+					<td>{{ p.number ? "P" + p.number : "未分配" }}</td>
 					<td><a :href="'/studio/' + p.id">{{ p.title }}</a></td>
 					<td class="modified">
 						<time :datetime="new Date(p.modifiedAt * 1000).toISOString()">{{
@@ -41,6 +47,15 @@ const dateFormat = new Intl.DateTimeFormat("zh-CN", {
 						<a class="edit-link" :href="'/studio/' + p.id" :aria-label="'编辑 ' + p.title"
 							><span>编辑</span></a
 						>
+						<Form
+							v-if="!p.number"
+							inline-feedback
+							:target="'/studio/' + p.id + '/delete'"
+							:revision="p.rev"
+							@submit.capture="confirmDelete($event, p.title)"
+						>
+							<button class="quiet">删除草稿</button>
+						</Form>
 					</td>
 				</tr>
 			</tbody>
