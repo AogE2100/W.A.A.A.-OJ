@@ -98,7 +98,10 @@ teamsLists.post(["/teams", "/teams/:tid"], (req, res) => {
 			run("DELETE FROM team_members WHERE team=?", team.id);
 			return "/teams";
 		}
-		if (action === "invite") {
+		if (action === "rename") {
+			if (team.captain !== uid) reject("仅队长可以更改队名", 403);
+			run("UPDATE teams SET name=? WHERE id=?", title(req.body.name), team.id);
+		} else if (action === "invite") {
 			if (team.captain !== uid) reject("只有队长可以邀请成员", 403);
 			if (
 				Number(one("SELECT count(*) AS n FROM team_members WHERE team=? AND joined=1", team.id)!.n) >=

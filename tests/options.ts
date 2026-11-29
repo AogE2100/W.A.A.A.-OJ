@@ -46,7 +46,7 @@ try {
 	});
 	await Promise.all([
 		owner.waitForRequest("**/api/admin"),
-		owner.getByRole("link", { name: "站点管理" }).click(),
+		owner.getByRole("link", { name: "管理用户" }).click(),
 	]);
 	try {
 		assert.equal(await owner.getByRole("heading", { name: "选项", exact: true }).isVisible(), true);
@@ -60,6 +60,17 @@ try {
 	await owner.goForward();
 	await owner.getByRole("heading", { name: "出题授权" }).waitFor();
 	assert.deepEqual(documents, []);
+	// Opening an OJ link from another site must preserve the signed-in account.
+	await owner.route("http://links.example.test/", (route) =>
+		route.fulfill({
+			contentType: "text/html; charset=utf-8",
+			body: `<a href="${baseURL}/options">打开选项</a>`,
+		}),
+	);
+	await owner.goto("http://links.example.test/");
+	await owner.getByRole("link", { name: "打开选项" }).click();
+	await owner.getByRole("link", { name: "owner的个人资料" }).waitFor();
+
 	await owner.getByRole("link", { name: "选项", exact: true }).click();
 	assert.deepEqual(await owner.getByRole("link", { name: "owner的个人资料" }).screenshot(), defaultAvatar);
 	const internal = owner.getByLabel("内部邀请码");
@@ -119,7 +130,7 @@ try {
 	}
 	await member.goto("/options");
 	await member.getByLabel("用户名").waitFor();
-	assert.equal(await member.getByRole("link", { name: "站点管理" }).count(), 0);
+	assert.equal(await member.getByRole("link", { name: "管理用户" }).count(), 0);
 	await member.getByLabel("用户名").fill("owner");
 	await member.getByRole("button", { name: "更改用户名" }).click();
 	await member.getByRole("alert").waitFor();

@@ -3,6 +3,8 @@ import { computed, onUnmounted, provide, ref, shallowRef, watch } from "vue";
 import { useRoute } from "vue-router";
 import { fetchPage, router } from "./router.ts";
 import loneTrailAvatar from "./assets/lone-trail-avatar.png";
+import defaultAvatarLight from "./assets/default-avatar-light.png";
+import defaultAvatarDark from "./assets/default-avatar-dark.png";
 import HomeView from "./views/HomeView.vue";
 import ProblemListView from "./views/ProblemListView.vue";
 import TeamView from "./views/TeamView.vue";
@@ -45,7 +47,7 @@ const authorActive = computed(() => {
 });
 const error = ref("");
 const theme = ref(document.documentElement.dataset.theme ?? "system");
-useSkin(theme);
+const isDark = useSkin(theme);
 watch(theme, (value) => {
 	document.documentElement.dataset.theme = value;
 	try {
@@ -220,7 +222,6 @@ onUnmounted(() => {
 			<a
 				v-if="view"
 				class="account-avatar"
-				:class="{ 'default-avatar': !view.user?.hasAvatar }"
 				:href="view.user ? '/profile' : '/account/login'"
 				:aria-label="view.user ? view.user.name + '的个人资料' : '登录'"
 				:title="view.user ? '个人资料' : '登录'"
@@ -231,6 +232,7 @@ onUnmounted(() => {
 					:src="'/api/options/avatar?user=' + view.user.id + '&v=' + avatarRevision"
 					alt=""
 				/>
+				<img v-else :src="isDark ? defaultAvatarDark : defaultAvatarLight" alt="" />
 			</a>
 		</div>
 	</nav>

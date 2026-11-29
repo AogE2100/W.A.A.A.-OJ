@@ -44,18 +44,28 @@ const dateFormat = new Intl.DateTimeFormat("zh-CN", {
 						}}</time>
 					</td>
 					<td>
-						<a class="edit-link" :href="'/studio/' + p.id" :aria-label="'编辑 ' + p.title"
-							><span>编辑</span></a
-						>
-						<Form
-							v-if="!p.number"
-							inline-feedback
-							:target="'/studio/' + p.id + '/delete'"
-							:revision="p.rev"
-							@submit.capture="confirmDelete($event, p.title)"
-						>
-							<button class="quiet">删除草稿</button>
-						</Form>
+						<div class="problem-actions">
+							<a
+								class="problem-action"
+								:href="'/studio/' + p.id"
+								:aria-label="'编辑 ' + p.title"
+								><span>编辑</span></a
+							>
+							<Form
+								v-if="!p.number"
+								inline-feedback
+								:target="'/studio/' + p.id + '/delete'"
+								:revision="p.rev"
+								@submit.capture="confirmDelete($event, p.title)"
+							>
+								<button
+									class="problem-action delete-draft"
+									:aria-label="'删除草稿 ' + p.title"
+								>
+									<span>删除</span>
+								</button>
+							</Form>
+						</div>
 					</td>
 				</tr>
 			</tbody>
@@ -80,35 +90,55 @@ const dateFormat = new Intl.DateTimeFormat("zh-CN", {
 td:last-child {
 	padding-block: 2px;
 }
-.edit-link {
+.problem-actions {
+	display: flex;
+	align-items: flex-start;
+	margin-inline-start: -10px;
+}
+.problem-action {
 	display: flex;
 	align-items: center;
 	justify-content: center;
 	width: max-content;
 	min-width: 50px;
 	min-height: 44px;
-	margin-inline-start: -10px;
 	border-radius: 2px;
 	color: var(--ink);
 	font: 500 15px/1.2 var(--font-heading);
 	text-decoration: none;
 }
-.edit-link span {
+.delete-draft {
+	border: 0;
+	padding: 0;
+	background: transparent;
+	color: var(--destructive-text);
+	filter: none;
+}
+.problem-action span {
 	padding: 4px 10px;
 	border-radius: 2px;
 	text-decoration: underline;
 	text-decoration-color: #928b78;
 	text-underline-offset: 4px;
 }
+.delete-draft span {
+	text-decoration-color: currentColor;
+}
 @media (hover: hover) {
-	.edit-link:hover span {
+	.problem-action:hover span {
 		background: light-dark(#e8dfc9, #383838);
 	}
+	.delete-draft:hover span {
+		background: var(--destructive-background);
+	}
 }
-.edit-link:active span {
+.problem-action:active span {
 	background: light-dark(#dfd5bc, #434343);
 }
-.edit-link:focus-visible {
+.delete-draft:active span {
+	background: var(--destructive-background);
+}
+.problem-action:focus-visible {
 	outline: 2px solid var(--ink);
 	outline-offset: 2px;
 }

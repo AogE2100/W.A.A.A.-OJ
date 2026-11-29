@@ -44,6 +44,7 @@ export function saveSelection(name: string, imported?: Skin, remove = false) {
 export function useSkin(mode: Ref<string>) {
 	const media = matchMedia("(prefers-color-scheme: dark)");
 	const dark = ref(media.matches);
+	const isDark = computed(() => mode.value === "dark" || (mode.value === "system" && dark.value));
 	const update = () => {
 		dark.value = media.matches;
 	};
@@ -53,8 +54,7 @@ export function useSkin(mode: Ref<string>) {
 	media.addEventListener("change", update);
 	window.addEventListener("storage", sync);
 	watchEffect(() => {
-		const isDark = mode.value === "dark" || (mode.value === "system" && dark.value);
-		const palette = visibleSkin.value?.[isDark ? "dark" : "light"];
+		const palette = visibleSkin.value?.[isDark.value ? "dark" : "light"];
 		for (const slot of colorKeys) {
 			const value = palette?.[slot];
 			if (value && /^#[\da-f]{6}$/i.test(value))
@@ -107,6 +107,7 @@ export function useSkin(mode: Ref<string>) {
 		media.removeEventListener("change", update);
 		window.removeEventListener("storage", sync);
 	});
+	return isDark;
 }
 
 async function iconImage(bytes: Uint8Array) {

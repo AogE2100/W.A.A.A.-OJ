@@ -8,18 +8,18 @@
 
 ## 常用路由
 
-| 操作       | 方法及路径                                                                                  | 行为                                                                                                                                     |
-| ---------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| 账号       | GET/POST `/account/register`、`/account/login`，POST `/account/logout`                      | 注册表单提供 `name`、`password`、`invite`。账号范围由邀请码决定                                                                          |
-| 选项与授权 | GET `/options`，POST `/options/username`、`/options/password`、`/options/invites`、`/admin` | 改密提交 `currentPassword`、`newPassword` 和 `confirmPassword`，成功后重新登录。管理员更新自己的两个邀请码时一并提交新值和页面读取的原值 |
-| 题库与练习 | GET `/problems`、`/p/:pid`、`/p/:pid/submit`，POST `/p/:pid`                                | 提交来源可为粘贴代码或上传文件，表单携带 `version`；自测使用 `operation=selftest` 和自定义输入                                           |
-| 结果       | GET `/jobs/:jid`、`/history`，POST `/jobs/:jid/rejudge`                                     | 从作业详情读状态和允许公开的判定；重评要求维护权限及可用材料                                                                             |
-| 出题       | GET `/studio`、`/studio/:pid`，POST `/problems`                                             | 列出可维护题目、读取工作台或新建草稿                                                                                                     |
-| 数据与附件 | POST `/studio/:pid/points`；GET `/p/:pid/attachments/:version/:digest`                      | 上传流式输入/输出；选手只能下载可访问正式版本公开的附件                                                                                  |
-| 答案题     | GET `/p/:pid/inputs/:version/:key`，POST `/p/:pid/answers/:version`                         | 下载公开输入，上传按点命名的答案或 ZIP，成功后返回作业号                                                                                 |
-| 队伍与题单 | GET/POST `/teams`、`/teams/:tid`、`/lists`、`/lists/:lid`                                   | 队伍动作通过 `action` 区分；编辑题单携带 `rev` 防止覆盖                                                                                  |
-| 比赛       | GET/POST `/contests`，GET `/contests/:cid`，POST `/contests/:cid/register`                  | 创建、查询、报名；访问比赛中的题面和提交入口携带 `?contest=:cid`                                                                         |
-| 报名管理   | GET `/contests/:cid/registrations`，POST `/contests/:cid/registrations/:entry`              | 管理员使用 `action=approve` 或 `cancel`                                                                                                  |
+| 操作       | 方法及路径                                                                                                      | 行为                                                                                                                                     |
+| ---------- | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| 账号       | GET/POST `/account/register`、`/account/login`，POST `/account/logout`                                          | 注册表单提供 `name`、`password`、`invite`。账号范围由邀请码决定                                                                          |
+| 选项与授权 | GET `/options`，POST `/options/profile`、`/options/username`、`/options/password`、`/options/invites`、`/admin` | 改密提交 `currentPassword`、`newPassword` 和 `confirmPassword`，成功后重新登录。管理员更新自己的两个邀请码时一并提交新值和页面读取的原值 |
+| 题库与练习 | GET `/problems`、`/p/:pid`、`/p/:pid/submit`，POST `/p/:pid`                                                    | 提交来源可为粘贴代码或上传文件，表单携带 `version`；自测使用 `operation=selftest` 和自定义输入                                           |
+| 结果       | GET `/jobs/:jid`、`/history`，POST `/jobs/:jid/rejudge`                                                         | 从作业详情读状态和允许公开的判定；重评要求维护权限及可用材料                                                                             |
+| 出题       | GET `/studio`、`/studio/:pid`，POST `/problems`                                                                 | 列出可维护题目、读取工作台或新建草稿                                                                                                     |
+| 数据与附件 | POST `/studio/:pid/points`；GET `/p/:pid/attachments/:version/:digest`                                          | 上传流式输入/输出；选手只能下载可访问正式版本公开的附件                                                                                  |
+| 答案题     | GET `/p/:pid/inputs/:version/:key`，POST `/p/:pid/answers/:version`                                             | 下载公开输入，上传按点命名的答案或 ZIP，成功后返回作业号                                                                                 |
+| 队伍与题单 | GET/POST `/teams`、`/teams/:tid`、`/lists`、`/lists/:lid`                                                       | 队伍动作通过 `action` 区分；编辑题单携带 `rev` 防止覆盖                                                                                  |
+| 比赛       | GET/POST `/contests`，GET `/contests/:cid`，POST `/contests/:cid/register`                                      | 创建、查询、报名；访问比赛中的题面和提交入口携带 `?contest=:cid`                                                                         |
+| 报名管理   | GET `/contests/:cid/registrations`，POST `/contests/:cid/registrations/:entry`                                  | 管理员使用 `action=approve` 或 `cancel`                                                                                                  |
 
 ## 工作台的一次写入
 

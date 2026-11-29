@@ -2,7 +2,6 @@
 import RatingChart from "../components/RatingChart.vue";
 import { computed } from "vue";
 import { difficulties } from "../../shared/problem.ts";
-import Form from "../components/ActionForm.vue";
 import type { Pages, User } from "../types/page.ts";
 
 const props = defineProps<Pages["profile"] & { user: User }>();
@@ -53,14 +52,6 @@ const date = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit
 			>
 			<p v-if="info.motto">{{ info.motto }}</p>
 			<p v-if="info.email"><a :href="'mailto:' + info.email">{{ info.email }}</a></p>
-			<details>
-				<summary>编辑资料</summary>
-				<Form inline-feedback>
-					<label>格言<input name="motto" maxlength="120" :value="info.motto" /></label>
-					<label>邮箱<input type="email" name="email" maxlength="254" :value="info.email" /></label>
-					<button>保存</button>
-				</Form>
-			</details>
 		</section>
 		<RatingChart
 			:rating="rating"
@@ -125,13 +116,8 @@ const date = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit
 .identity small {
 	color: var(--muted);
 }
-.identity p,
-details {
+.identity p {
 	margin-top: 12px;
-}
-summary {
-	cursor: pointer;
-	width: fit-content;
 }
 .profile-section {
 	margin: 24px 0;

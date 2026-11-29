@@ -38,7 +38,7 @@ const chart = computed(() => {
 <template>
 	<section class="rating-panel">
 		<div class="rating-heading">
-			<h2>Rating 走势</h2>
+			<h2>Rating</h2>
 			<strong aria-label="当前 Rating">{{ Math.round(rating) }}</strong>
 		</div>
 		<figure v-if="chart">

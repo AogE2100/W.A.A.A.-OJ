@@ -15,7 +15,6 @@ const target = "/announcements";
 			<button
 				v-if="admin"
 				type="button"
-				class="compose-toggle"
 				aria-controls="compose-announcement"
 				:aria-expanded="composing"
 				@click="composing = !composing"
@@ -67,13 +66,6 @@ const target = "/announcements";
 </template>
 
 <style scoped>
-.compose-toggle {
-	padding: 0;
-	border: 0;
-	background: transparent;
-	font-family: inherit;
-	text-decoration: underline;
-}
 summary {
 	cursor: pointer;
 }

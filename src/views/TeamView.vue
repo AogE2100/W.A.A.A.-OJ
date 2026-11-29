@@ -6,8 +6,13 @@ import TeamMembers from "../components/TeamMembers.vue";
 import type { Pages } from "../types/page.ts";
 defineProps<Pages["team"]>();
 const dialog = ref<HTMLDialogElement>();
-const action = ref<"invite" | "disband">("invite");
-async function openCard(value: typeof action.value) {
+const actions = {
+	invite: { title: "邀请队友", submit: "发送邀请" },
+	rename: { title: "更改队名", submit: "保存队名" },
+	disband: { title: "解散队伍", submit: "确认解散" },
+};
+const action = ref<keyof typeof actions>();
+async function openCard(value: keyof typeof actions) {
 	action.value = value;
 	await nextTick();
 	dialog.value?.showModal();
@@ -29,6 +34,14 @@ async function openCard(value: typeof action.value) {
 						@click="openCard('invite')"
 					>
 						邀请
+					</button>
+					<button
+						type="button"
+						class="secondary"
+						aria-haspopup="dialog"
+						@click="openCard('rename')"
+					>
+						更改队名
 					</button>
 					<button
 						type="button"
@@ -58,16 +71,25 @@ async function openCard(value: typeof action.value) {
 			description="队伍历次计分赛的 Rating 走势"
 		/>
 	</div>
-	<dialog v-if="team.captain === uid" ref="dialog" aria-labelledby="team-card-title" class="team-dialog">
-		<h2 id="team-card-title">{{ action === "invite" ? "邀请队友" : "解散队伍" }}</h2>
-		<Form :key="action" inline-feedback :action-name="action">
+	<dialog
+		v-if="team.captain === uid && action"
+		@close="action = undefined"
+		ref="dialog"
+		aria-labelledby="team-card-title"
+		class="team-dialog"
+	>
+		<h2 id="team-card-title">{{ actions[action].title }}</h2>
+		<Form inline-feedback :action-name="action">
 			<label v-if="action === 'invite'"
 				>队友账号<input name="name" required maxlength="48" autocomplete="off" autofocus
+			/></label>
+			<label v-else-if="action === 'rename'"
+				>新队名<input name="name" :value="team.name" required maxlength="100" autofocus
 			/></label>
 			<p v-else>确定解散「{{ team.name }}」？成员和待处理邀请将移除，已报名的比赛和历史成绩保留。</p>
 			<div class="dialog-actions">
 				<button type="button" class="secondary" @click="dialog?.close()">取消</button>
-				<button>{{ action === "invite" ? "发送邀请" : "确认解散" }}</button>
+				<button>{{ actions[action].submit }}</button>
 			</div>
 		</Form>
 	</dialog>

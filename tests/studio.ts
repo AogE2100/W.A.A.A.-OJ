@@ -29,10 +29,10 @@ try {
 		page.getByRole("navigation", { name: "工作台章节" }).getByRole("link", { name, exact: true }).click();
 	const open = async () => {
 		await page.goto(base + "/studio/1");
-		await page.getByRole("link", { name: "退出工作台" }).waitFor();
+		await page.getByRole("link", { name: "退出", exact: true }).waitFor();
 	};
 	const field = (name: string) => page.locator(`[name="${name}"]`).filter({ visible: true });
-	const exit = () => page.getByRole("link", { name: "退出工作台" }).click();
+	const exit = () => page.getByRole("link", { name: "退出", exact: true }).click();
 	const old = blank();
 	old.zh.title = "旧题";
 	old.authorToolchain = "waaa-author-1";

@@ -49,10 +49,19 @@ if (process.argv.includes("--serve")) {
 		await page.getByLabel("账号", { exact: true }).fill("author");
 		await page.getByLabel("密码").fill("test-1234");
 		await page.getByRole("button", { name: "确认" }).click();
-		await page.goto(base + "/teams");
+		await page.getByRole("link", { name: "队伍", exact: true }).click();
 		await page.getByText("创建队伍", { exact: true }).filter({ visible: true }).click();
 		await page.getByLabel("队名", { exact: true }).fill("浏览器验收队");
 		await page.getByRole("button", { name: "创建队伍", exact: true }).click();
+		await page.getByRole("button", { name: "更改队名" }).click();
+		await page.getByLabel("新队名").fill("   ");
+		await page.getByRole("button", { name: "保存队名" }).click();
+		await page.getByRole("dialog").getByRole("alert").waitFor();
+		await page.getByLabel("新队名").fill("训练一队");
+		await page.getByRole("button", { name: "保存队名" }).click();
+		await page.getByRole("heading", { name: "训练一队" }).waitFor();
+		await page.getByRole("link", { name: "我的队伍" }).click();
+		await page.getByRole("link", { name: "训练一队" }).click();
 		await page.getByRole("button", { name: "邀请", exact: true }).click();
 		const teammate = page.getByLabel("队友账号");
 		async function inviteTeammate(name: string) {
@@ -187,7 +196,7 @@ if (process.argv.includes("--serve")) {
 		await player.getByRole("button", { name: "确认" }).click();
 		const membership: Pages["teams"] = (await (await player.request.get(base + "/api/teams")).json())
 			.data;
-		assert.equal(membership.teams.find((team) => team.name === "浏览器验收队")?.joined, 0);
+		assert.equal(membership.teams.find((team) => team.name === "训练一队")?.joined, 0);
 		await player.getByRole("link", { name: "选项", exact: true }).click();
 		const invite = await player.getByLabel("内部邀请码").inputValue();
 		await player.getByRole("button", { name: "退出登录" }).click();

@@ -38,76 +38,93 @@ const showTags = defineModel<boolean>("showTags", { required: true });
 <template>
 	<header><h1 class="section-bar">选项</h1></header>
 	<div class="settings" :class="{ 'with-account': username }">
-		<section v-if="username" class="sheet">
-			<header class="group-heading">
-				<h2>账号</h2>
-				<Form inline-feedback target="/account/logout"><button class="quiet">退出登录</button></Form>
-			</header>
-			<Form class="rename-form" target="/options/username" @submit.prevent="rename">
-				<label
-					>用户名<input
-						name="name"
-						v-model="name"
-						autocomplete="username"
-						required
-						maxlength="48"
-						:readonly="saving"
-						@input="error = notice = ''"
-				/></label>
-				<button :disabled="saving || name.trim() === username">更改用户名</button>
-				<p v-if="error" role="alert">{{ error }}</p>
-				<p v-if="notice" role="status">{{ notice }}</p>
-			</Form>
-			<details class="account-settings">
-				<summary>更改头像</summary>
-				<Form target="/options/avatar" inline-feedback @saved="emit('avatarChanged')">
+		<div v-if="username" class="settings-column">
+			<section class="sheet">
+				<header class="group-heading">
+					<h2>账号</h2>
+					<Form inline-feedback target="/account/logout"
+						><button class="quiet">退出登录</button></Form
+					>
+				</header>
+				<Form class="rename-form" target="/options/username" @submit.prevent="rename">
 					<label
-						>头像图片<input
-							type="file"
-							name="avatar"
-							accept="image/jpeg,image/png,image/webp"
+						>用户名<input
+							name="name"
+							v-model="name"
+							autocomplete="username"
 							required
+							maxlength="48"
+							:readonly="saving"
+							@input="error = notice = ''"
 					/></label>
-					<small>支持 JPG、PNG 和 WebP，最大 4 MiB。图片将居中裁剪为正方形。</small>
-					<button>保存头像</button>
+					<button :disabled="saving || name.trim() === username">更改用户名</button>
+					<p v-if="error" role="alert">{{ error }}</p>
+					<p v-if="notice" role="status">{{ notice }}</p>
 				</Form>
-			</details>
-			<details class="account-settings">
-				<summary>更改密码</summary>
-				<Form target="/options/password" inline-feedback>
-					<label
-						>当前密码<input
-							type="password"
-							name="currentPassword"
-							autocomplete="current-password"
-							required
-							maxlength="256"
-					/></label>
-					<label
-						>新密码<input
-							type="password"
-							name="newPassword"
-							autocomplete="new-password"
-							required
-							minlength="8"
-							maxlength="256"
-					/></label>
-					<label
-						>确认新密码<input
-							type="password"
-							name="confirmPassword"
-							autocomplete="new-password"
-							required
-							minlength="8"
-							maxlength="256"
-					/></label>
-					<small>新密码为 8–256 个字符。保存后，所有设备都需要用新密码重新登录。</small>
-					<button>保存新密码</button>
-				</Form>
-			</details>
-			<p v-if="admin"><a href="/admin">站点管理</a></p>
-		</section>
-		<div class="preferences">
+				<details v-if="info" class="account-settings">
+					<summary>编辑个人资料</summary>
+					<Form target="/options/profile" inline-feedback>
+						<label>格言<input name="motto" maxlength="120" :value="info.motto" /></label>
+						<label
+							>邮箱<input type="email" name="email" maxlength="254" :value="info.email"
+						/></label>
+						<button>保存资料</button>
+					</Form>
+				</details>
+				<details class="account-settings">
+					<summary>更改头像</summary>
+					<Form target="/options/avatar" inline-feedback @saved="emit('avatarChanged')">
+						<label
+							>头像图片<input
+								type="file"
+								name="avatar"
+								accept="image/jpeg,image/png,image/webp"
+								required
+						/></label>
+						<small>支持 JPG、PNG 和 WebP，最大 4 MiB。图片将居中裁剪为正方形。</small>
+						<button>保存头像</button>
+					</Form>
+				</details>
+				<details class="account-settings">
+					<summary>更改密码</summary>
+					<Form target="/options/password" inline-feedback>
+						<label
+							>当前密码<input
+								type="password"
+								name="currentPassword"
+								autocomplete="current-password"
+								required
+								maxlength="256"
+						/></label>
+						<label
+							>新密码<input
+								type="password"
+								name="newPassword"
+								autocomplete="new-password"
+								required
+								minlength="8"
+								maxlength="256"
+						/></label>
+						<label
+							>确认新密码<input
+								type="password"
+								name="confirmPassword"
+								autocomplete="new-password"
+								required
+								minlength="8"
+								maxlength="256"
+						/></label>
+						<small>新密码为 8–256 个字符。保存后，所有设备都需要用新密码重新登录。</small>
+						<button>保存新密码</button>
+					</Form>
+				</details>
+			</section>
+			<section v-if="admin" class="sheet group-heading">
+				<h2>站点管理</h2>
+				<a class="button secondary" href="/admin">管理用户</a>
+			</section>
+		</div>
+		<div class="settings-column">
 			<section class="sheet">
 				<h2>外观与显示</h2>
 				<label
@@ -150,7 +167,7 @@ const showTags = defineModel<boolean>("showTags", { required: true });
 </template>
 <style scoped>
 .settings,
-.preferences {
+.settings-column {
 	display: grid;
 	gap: 16px;
 	align-items: start;

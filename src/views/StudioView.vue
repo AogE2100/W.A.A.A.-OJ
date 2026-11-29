@@ -147,10 +147,8 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 			<h1>{{ statements[settings.default].title || "未命名题目" }}</h1>
 		</div>
 		<div class="studio-actions">
-			<a class="button" href="/studio">退出工作台</a>
-			<a class="button studio-preview" :href="'/studio/' + p.id + '/preview?lang=' + editLanguage">
-				预览
-			</a>
+			<a class="button" href="/studio">退出</a>
+			<a class="button" :href="'/studio/' + p.id + '/preview?lang=' + editLanguage"> 预览 </a>
 		</div>
 	</div>
 	<p v-if="error" role="alert">{{ error }}</p>

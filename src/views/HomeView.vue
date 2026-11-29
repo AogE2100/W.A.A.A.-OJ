@@ -259,11 +259,14 @@ const states: Record<string, string> = { queued: "排队中", running: "评测�
 .home-columns {
 	display: grid;
 	grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
-	gap: clamp(24px, 4vw, 56px);
+	gap: 28px clamp(24px, 4vw, 56px);
 	margin-top: 30px;
 }
-.home-columns section + section {
-	margin-top: 28px;
+.home-columns > div {
+	display: grid;
+	grid-template-rows: subgrid;
+	grid-row: span 2;
+	align-items: start;
 }
 .home-columns :deep(.section-head h2) {
 	margin: 0;
@@ -277,10 +280,20 @@ const states: Record<string, string> = { queued: "排队中", running: "评测�
 	padding-bottom: 8px;
 	border-bottom: 2px solid var(--ink);
 }
+.home-columns :deep(.section-head button) {
+	min-height: auto;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	filter: none;
+}
 .home-columns :deep(.section-head a),
 .home-columns :deep(.section-head button) {
 	color: var(--muted);
+	font: inherit;
 	font-size: 14px;
+	text-decoration: underline;
+	text-underline-offset: 4px;
 }
 .rows {
 	padding: 0;
@@ -339,6 +352,11 @@ const states: Record<string, string> = { queued: "排队中", running: "评测�
 @media (max-width: 760px) {
 	.home-columns {
 		grid-template-columns: 1fr;
+	}
+	.home-columns > div {
+		grid-template-rows: auto;
+		grid-row: auto;
+		row-gap: 28px;
 	}
 }
 </style>

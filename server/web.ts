@@ -44,9 +44,7 @@ app.disable("x-powered-by");
 
 app.use(express.static(dist, { index: false, redirect: false, dotfiles: "deny" }));
 const routes = express.Router();
-app.use(
-	cookieSession({ name: "oj", keys: [secret], sameSite: "strict", httpOnly: true, maxAge: 7 * 86400000 }),
-);
+app.use(cookieSession({ name: "oj", keys: [secret], sameSite: "lax", httpOnly: true, maxAge: 7 * 86400000 }));
 app.use(express.urlencoded({ extended: false, limit: "2mb", parameterLimit: 64 }));
 const multipart = multer({
 	defParamCharset: "utf8",
@@ -122,6 +120,7 @@ routes.use((req, res, next) => {
 			"/options/username",
 			"/options/password",
 			"/options/avatar",
+			"/options/profile",
 		].includes(path) ||
 		/^\/account\/(login|register|logout)$/.test(path)
 	)
@@ -176,14 +175,14 @@ function problemTags(tags: unknown) {
 const publicJob =
 	"id NOT IN (SELECT cj.job FROM contest_jobs cj JOIN contest_entries e ON e.id=cj.entry JOIN contest_settings s ON s.contest=e.contest WHERE s.ends_at>unixepoch())";
 const countedSubmissions = `kind='submit' AND state='done' AND json_extract(result,'$.verdict') NOT IN ('JE','SE') AND ${publicJob}`;
+function profileInfo(uid: number) {
+	return one("SELECT motto,email FROM user_profiles WHERE user=?", uid) ?? { motto: "", email: "" };
+}
 routes.get("/profile", (_req, res) => {
 	const uid = logged(res);
 	page(res, "profile", {
 		rating: personalRating(uid),
-		info: one("SELECT motto,email FROM user_profiles WHERE user=?", uid) ?? {
-			motto: "",
-			email: "",
-		},
+		info: profileInfo(uid),
 		problems: all(
 			`SELECT p.number AS id, json_extract(v.data,'$.difficulty') AS difficulty,
 				max(CASE WHEN j.state='done' AND json_extract(j.result,'$.verdict')='AC' THEN 1 ELSE 0 END) AS solved
@@ -195,7 +194,7 @@ routes.get("/profile", (_req, res) => {
 		contests: finishedContests(uid),
 	});
 });
-routes.post("/profile", (req, res) => {
+routes.post(["/profile", "/options/profile"], (req, res) => {
 	const uid = logged(res);
 	const motto = bounded(req.body.motto).trim();
 	const email = bounded(req.body.email).trim();
@@ -208,7 +207,7 @@ routes.post("/profile", (req, res) => {
 		motto,
 		email,
 	);
-	res.redirect(303, "/profile");
+	res.redirect(303, req.path.startsWith("/options/") ? "/options" : "/profile");
 });
 function accountName(value: unknown) {
 	const name = bounded(value).trim();
@@ -308,7 +307,7 @@ routes.get("/options", (_req, res) => {
 				user.id,
 			)
 		: {};
-	page(res, "options", codes ?? {});
+	page(res, "options", { ...codes, info: user ? profileInfo(user.id) : undefined });
 });
 routes.get("/help", (_req, res) => page(res, "help", {}));
 routes.use(contests, teamsLists);

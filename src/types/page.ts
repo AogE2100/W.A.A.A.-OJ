@@ -134,7 +134,7 @@ export type Pages = {
 		}[];
 	};
 	help: Record<string, never>;
-	options: { invite?: string; externalInvite?: string };
+	options: { info?: Pages["profile"]["info"]; invite?: string; externalInvite?: string };
 	index: {
 		q: string;
 		tag: string;
