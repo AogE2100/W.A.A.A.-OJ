@@ -1,11 +1,9 @@
 <script setup lang="ts">
-import AppSelect from "./AppSelect.vue";
 import { computed, ref } from "vue";
-import { type Draft, type Point } from "../../shared/problem.ts";
+import { type Point } from "../../shared/problem.ts";
 import Form from "./ActionForm.vue";
 
 const props = defineProps<{
-	programs: Draft["programs"];
 	stage: string;
 	cases: Record<string, Point>;
 	problem: number;
@@ -15,12 +13,7 @@ const emit = defineEmits<{ error: [message: string] }>();
 const rows = computed(() =>
 	Object.entries(props.cases).sort(([a], [b]) => a.localeCompare(b, "en", { numeric: true })),
 );
-const solutions = computed(() =>
-	Object.entries(props.programs)
-		.filter(([, program]) => !["generator", "validator", "interactor"].includes(program.role))
-		.map(([name]) => name),
-);
-const sources: Record<string, string> = { upload: "上传", manual: "手写", zip: "导入", generated: "生成" };
+const sources: Record<string, string> = { upload: "上传", manual: "编辑", zip: "导入", generated: "生成" };
 type Part = "in" | "out";
 type Panel = "preview" | "download" | "generator";
 const panel = ref<{ id: string; mode: Panel }>();
@@ -60,7 +53,7 @@ async function toggle(id: string, mode: Panel) {
 </script>
 <template>
 	<p v-if="!rows.length" class="muted">尚未添加测试点。</p>
-	<table v-else class="studio-table" aria-label="测试点">
+	<table v-else class="studio-table case-table" aria-label="测试点">
 		<thead>
 			<tr>
 				<th scope="col">测试点编号</th>
@@ -80,7 +73,7 @@ async function toggle(id: string, mode: Panel) {
 							:aria-expanded="panel?.id === id && panel.mode === 'generator'"
 							@click="toggle(id, 'generator')"
 						>
-							生成参数
+							参数
 						</button>
 						<template v-else>
 							<button
@@ -106,13 +99,7 @@ async function toggle(id: string, mode: Panel) {
 							</button>
 						</Form>
 						<Form action-name="trial" :revision="revision">
-							<AppSelect
-								:label="'测试点 ' + id + ' 的试跑程序'"
-								hide-label
-								name="solution"
-								:options="[{ value: '', label: '全部参考解' }, ...solutions]"
-							/>
-							<button name="point" :value="id">单点试跑</button>
+							<button name="point" :value="id">测试</button>
 						</Form>
 						<Form action-name="delete_case" :revision="revision"
 							><button name="key" :value="id">删除</button></Form
@@ -149,3 +136,28 @@ async function toggle(id: string, mode: Panel) {
 		</tbody>
 	</table>
 </template>
+
+<style scoped>
+.case-table {
+	table-layout: fixed;
+	overflow-wrap: anywhere;
+}
+.case-table th:first-child {
+	width: 6rem;
+}
+.case-table th:nth-child(2) {
+	width: 3.5rem;
+}
+.case-table th:last-child {
+	width: auto;
+	padding-inline-start: 8px;
+}
+.row-actions,
+.row-actions form {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 4px 8px;
+	max-width: 100%;
+}
+</style>

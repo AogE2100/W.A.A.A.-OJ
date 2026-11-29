@@ -11,7 +11,7 @@ defineProps<Pages["account"]>();
 		<Form
 			class="account-form"
 			inline-feedback
-			:floating-feedback="mode === 'login'"
+			floating-feedback
 			:initial-feedback="loginRequired ? '请先登录' : undefined"
 			><label>账号<input required name="name" maxlength="48" /></label
 			><label>密码<input required name="password" type="password" /></label

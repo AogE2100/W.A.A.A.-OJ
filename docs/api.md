@@ -30,7 +30,7 @@
 1. GET `/studio/:pid`，记录 `data.p.rev`。编辑各区时保留未提交内容。
 2. 以 `action=statement`、`rev`、两种语言的题面字段及令牌 POST 到 `/studio/:pid?edit=stage&response=json`。响应中的 `stage` 标识这一份完整的临时草稿，后续编辑通过查询参数 `stage` 以前一份为基础。上传程序使用 `/studio/:pid/program`。
 3. POST 到 `/studio/:pid?stage=临时标识&response=json`，表单携带 `action=verify`、原 `rev`、`request` 和令牌。每次独立操作生成新 UUID，网络重试沿用原操作及 UUID，成功响应的 `destination` 指向验题任务。
-4. GET 对应作业直至完成。验题通过后，使用最新草稿修订和报告号，以 `action=publish`、`rev`、`report` POST 到工作台。仅保存退出使用 `action=commit`；调试一个点使用 `action=trial`，并提供点号 `point` 和可选参考解 `solution`。
+4. GET 对应作业直至完成。验题通过后，使用最新草稿修订和报告号，以 `action=publish`、`rev`、`report` POST 到工作台。仅保存退出使用 `action=commit`；调试一个点使用 `action=trial`，并提供点号 `point`，运行全部参考解。
 
 409 冲突时保留本地输入，重新核对服务器草稿，避免用新修订号直接重发旧表单。接口的完整调用示例见[工作台回归](../tests/studio.ts)和[真实 HTTP 验收](../tests/acceptance.ts)。
 

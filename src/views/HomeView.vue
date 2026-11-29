@@ -262,14 +262,13 @@ const states: Record<string, string> = { queued: "排队中", running: "评测�
 .home-columns {
 	display: grid;
 	grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+	align-items: start;
 	gap: 28px clamp(24px, 4vw, 56px);
 	margin-top: 30px;
 }
 .home-columns > div {
 	display: grid;
-	grid-template-rows: subgrid;
-	grid-row: span 2;
-	align-items: start;
+	row-gap: 28px;
 }
 .home-columns :deep(.section-head h2) {
 	margin: 0;
@@ -355,11 +354,6 @@ const states: Record<string, string> = { queued: "排队中", running: "评测�
 @media (max-width: 760px) {
 	.home-columns {
 		grid-template-columns: 1fr;
-	}
-	.home-columns > div {
-		grid-template-rows: auto;
-		grid-row: auto;
-		row-gap: 28px;
 	}
 }
 </style>

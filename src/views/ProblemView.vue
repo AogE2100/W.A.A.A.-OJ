@@ -24,7 +24,9 @@ function paragraphs(text: string) {
 			<template v-else>P{{ p.id }}</template>
 		</p>
 		<div class="switches">
-			<a :href="'?lang=zh' + eventQuery">中文</a><a :href="'?lang=en' + eventQuery">English</a>
+			<template v-if="!singleStatement">
+				<a :href="'?lang=zh' + eventQuery">中文</a><a :href="'?lang=en' + eventQuery">English</a>
+			</template>
 			<a v-if="preview" :href="'/studio/' + p.id">返回工作台</a>
 			<a v-else-if="p.archive" :href="'/p/' + p.id">前往题库练习</a>
 			<a v-else-if="logged && p.canSubmit !== false" :href="submitUrl">{{

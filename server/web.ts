@@ -24,6 +24,7 @@ import {
 	blank,
 	home,
 	localized,
+	statementLanguage,
 	matches,
 	one,
 	passwordHash,
@@ -513,12 +514,17 @@ routes.all("/admin", (req, res) => {
 	if (!res.locals.g.user?.admin) reject("需要管理员权限", 403);
 	if (req.method === "GET")
 		return page(res, "admin", {
-			users: all("SELECT id,name,admin,author,external FROM users"),
+			users: all("SELECT id,name,admin,(admin OR author) AS author,external FROM users"),
 		});
 	if (req.method !== "POST") reject("方法无效", 405);
 	const f = req.body;
 	if (f.action !== "grant" && f.action !== "remove") reject("未知操作");
-	run("UPDATE users SET author=? WHERE id=?", Number(f.action === "grant"), f.uid);
+	if (
+		!run("UPDATE users SET author=? WHERE id=? AND admin=0", Number(f.action === "grant"), f.uid).changes
+	) {
+		if (!one("SELECT 1 FROM users WHERE id=?", f.uid)) reject("成员不存在", 404);
+		reject(f.action === "remove" ? "不能撤销管理员的出题权限" : "管理员已拥有出题权限", 409);
+	}
 	res.redirect(303, "/admin");
 });
 function authorId(res: Response) {
@@ -709,8 +715,7 @@ routes.post(["/studio/:pid", "/studio/:pid/program"], async (req, res) => {
 		const staging = req.query.edit === "stage";
 		const committing =
 			!staging && (f.action === "commit" || f.action === "verify" || f.action === "trial");
-		const operation =
-			f.action === "trial" ? JSON.stringify(["trial", f.point, f.solution || ""]) : f.action;
+		const operation = f.action === "trial" ? JSON.stringify(["trial", f.point]) : f.action;
 		if (committing) {
 			if (typeof f.request !== "string" || !/^[a-zA-Z0-9-]{16,64}$/.test(f.request))
 				reject("请求标识无效");
@@ -736,21 +741,14 @@ routes.post(["/studio/:pid", "/studio/:pid/program"], async (req, res) => {
 			let dest: string;
 			if (f.action === "trial") {
 				const draft = draftOf(raw),
-					point = pointNumber(f.point),
-					solution = f.solution || "";
+					point = pointNumber(f.point);
 				if (!draft.cases[point]) reject("测试点不存在");
-				if (
-					solution &&
-					(!Object.hasOwn(draft.programs, solution) ||
-						["generator", "interactor", "validator"].includes(draft.programs[solution].role))
-				)
-					reject("请选择参考解");
 				const job = run(
 					"INSERT INTO jobs(kind,problem,user,rev,payload) VALUES('trial',?,?,?,?)",
 					pid,
 					uid,
 					p.rev,
-					JSON.stringify({ ...draft, trialPoint: point, trialSolution: solution }),
+					JSON.stringify({ ...draft, trialPoint: point }),
 				);
 				dest = "/jobs/" + job.lastInsertRowid;
 			} else dest = commitDraft(base, uid, raw, f.action === "verify");
@@ -785,8 +783,10 @@ routes.post(["/studio/:pid", "/studio/:pid/program"], async (req, res) => {
 routes.get("/studio/:pid/preview", (req, res) => {
 	const p = problem(Number(req.params.pid), res, true),
 		d = draftOf(p.draft);
+	const lang = statementLanguage(d, req.query.lang);
 	page(res, "problem", {
-		lang: req.query.lang === "zh" || req.query.lang === "en" ? req.query.lang : d.default,
+		lang,
+		singleStatement: d.singleStatement,
 		p: { id: p.id, number: p.number, published: p.published },
 		d: {
 			time: d.time,
@@ -795,7 +795,7 @@ routes.get("/studio/:pid/preview", (req, res) => {
 			samples: d.samples,
 			...(d.submissionType === "answers" && { answerCases: Object.keys(d.cases).sort() }),
 		},
-		t: localized(d, req.query.lang),
+		t: localized(d, lang),
 		preview: true,
 	});
 });
@@ -828,7 +828,8 @@ routes.get(["/p/:pid", "/p/:pid/submit"], (req, res) => {
 	if (contest) p.published = contest.version;
 	if (!p.published) reject("题目未发布", 404);
 	const d = draftOf(one("SELECT data FROM versions WHERE id=?", p.published)!.data);
-	const t = localized(d, req.query.lang);
+	const lang = statementLanguage(d, req.query.lang);
+	const t = localized(d, lang);
 	const summary = {
 		id: p.number,
 		published: p.published,
@@ -839,7 +840,6 @@ routes.get(["/p/:pid", "/p/:pid/submit"], (req, res) => {
 	if (submitting) {
 		if (req.query.version !== undefined && req.query.version !== String(p.published))
 			reject("题目已更新，请返回题目刷新后再提交", 409);
-		const lang = req.query.lang === "en" || req.query.lang === "zh" ? req.query.lang : "";
 		const languages = allowedSubmissionLanguages(d);
 		return page(res, "submit", {
 			p: summary,
@@ -850,7 +850,8 @@ routes.get(["/p/:pid", "/p/:pid/submit"], (req, res) => {
 		});
 	}
 	page(res, "problem", {
-		lang: req.query.lang === "zh" || req.query.lang === "en" ? req.query.lang : d.default,
+		lang,
+		singleStatement: d.singleStatement,
 		p: summary,
 		info: contest
 			? undefined

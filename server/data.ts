@@ -71,6 +71,21 @@ function integer(s: string, min: number, max: number) {
 	if (!s || !Number.isSafeInteger(n) || n < min || n > max) reject("整数超出范围");
 	return n;
 }
+function generatorTokens(text: string, line: number) {
+	const tokens: string[] = [];
+	const word = /("(?:[^"\\]|\\.)*"|[^\s"]\S*)(?:\s+|$)/y;
+	while (word.lastIndex < text.length) {
+		const match = word.exec(text);
+		if (!match) reject("第 " + line + " 行的参数引号无效");
+		const token = match[1];
+		try {
+			tokens.push(token.startsWith('"') ? JSON.parse(token) : token);
+		} catch {
+			reject("第 " + line + " 行的参数转义无效");
+		}
+	}
+	return tokens;
+}
 export async function archive(buffer: Buffer): Promise<Record<string, Point>> {
 	const zip = await new Promise<yauzl.ZipFile>((resolve, fail) =>
 		yauzl.fromBuffer(buffer, { lazyEntries: true }, (e, z) =>
@@ -217,6 +232,7 @@ export function edit(
 		}
 		case "generate_script": {
 			let next = 1;
+			const replaceable = new Set(f.replace === "on" ? Object.keys(d.cases) : []);
 			const lines = bounded(f.script)
 				.split(/\r?\n/)
 				.map((s) => s.trim())
@@ -227,17 +243,22 @@ export function edit(
 				if (!match) reject("第 " + (i + 1) + " 行格式错误");
 				const generator = key(match[1]);
 				if (d.programs[generator]?.role !== "generator") reject("没有生成器 " + generator);
-				const argv = match[2].trim().split(/\s+/);
+				const argv = generatorTokens(match[2].trim(), i + 1);
 				const seed = String(integer(argv.pop() ?? "", -2147483648, 2147483647));
 				if (argv.length > 16 || argv.some((a) => a.length > 100 || a.includes("\0")))
 					reject("生成参数无效");
 				while (Object.hasOwn(d.cases, String(next))) next++;
-				add(match[3] === "$" ? String(next) : match[3], {
-					source: "generated",
-					generator,
-					args: argv,
-					seed,
-				});
+				const target = match[3] === "$" ? String(next) : match[3];
+				add(
+					target,
+					{
+						source: "generated",
+						generator,
+						args: argv,
+						seed,
+					},
+					replaceable.delete(target),
+				);
 			}
 			break;
 		}
@@ -248,6 +269,11 @@ export function edit(
 				d.difficulty = level;
 			}
 			if (f.default !== "zh" && f.default !== "en") reject("默认语言无效");
+			if (f.statementLanguages !== undefined) {
+				if (f.statementLanguages === "both") delete d.singleStatement;
+				else if (f.statementLanguages === f.default) d.singleStatement = true;
+				else reject("默认语言须为已提供的题面语言");
+			}
 			for (const lang of ["zh", "en"] as const)
 				d[lang] = Object.fromEntries(fields.map((k) => [k, bounded(f[lang + "_" + k] ?? "").trim()]));
 			Object.assign(d, {

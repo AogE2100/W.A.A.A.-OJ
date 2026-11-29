@@ -98,8 +98,11 @@ export const blank = (): Draft => ({
 	cases: {},
 });
 export const fields = ["title", "background", "body", "input", "output", "explanation", "attachments"];
-export function localized(d: Draft, lang: unknown) {
-	const first = d[lang === "en" || lang === "zh" ? lang : d.default];
+export function statementLanguage(d: Draft, requested: unknown) {
+	return !d.singleStatement && (requested === "en" || requested === "zh") ? requested : d.default;
+}
+export function localized(d: Draft, lang: Draft["default"]) {
+	const first = d[lang];
 	return Object.fromEntries(fields.map((k) => [k, first[k] || d[d.default][k] || ""]));
 }
 export class ProblemError extends Error {

@@ -8,7 +8,6 @@ import type { Pages } from "../types/page.ts";
 import {
 	builtinCheckers,
 	difficulties,
-	pointNumberPattern,
 	problemLanguages,
 	acceptedSourceExtensions,
 	sourceLanguage,
@@ -97,6 +96,26 @@ watchEffect(() => {
 	policyInput.value?.setCustomValidity(policy.value.trim() ? "" : "请填写评测与评分 YAML，或载入一个模板");
 });
 const editLanguage = ref(props.d.default);
+const singleStatement = ref(!!props.d.singleStatement);
+const languages = { zh: "中文", en: "English" };
+const languageName = { zh: "中文题面", en: "英文题面" };
+type Language = keyof typeof languages;
+const availableLanguages = computed<Language[]>(() =>
+	singleStatement.value ? [settings.value.default] : ["zh", "en"],
+);
+const otherLanguage = (lang: Language) => (lang === "zh" ? "en" : "zh");
+function removeLanguage(lang: Language) {
+	const remaining = otherLanguage(lang);
+	settings.value.default = remaining;
+	editLanguage.value = remaining;
+	singleStatement.value = true;
+	editInput();
+}
+function restoreLanguage() {
+	editLanguage.value = otherLanguage(settings.value.default);
+	singleStatement.value = false;
+	editInput();
+}
 const samples = computed(() => props.d.samples);
 const statements = ref({ zh: { ...props.d.zh }, en: { ...props.d.en } });
 const bundle = ref(false);
@@ -114,14 +133,12 @@ function checkSourceFile(event: Event) {
 	if (!valid) input.reportValidity();
 }
 const dataModes = {
-	point: "上传单点",
 	manual: "单点编辑",
+	point: "上传单点",
 	zip: "导入 ZIP",
 	generate: "生成测试点",
-	script: "批量生成",
 };
-const dataMode = ref<keyof typeof dataModes>("point");
-const languages = { zh: "中文", en: "English" };
+const dataMode = ref<keyof typeof dataModes>("manual");
 const fields = {
 	title: "标题",
 	background: "题目背景（选填）",
@@ -212,13 +229,13 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 					<div>
 						<h2>题目概览</h2>
 						<dl class="overview-facts">
-							<div>
-								<dt><a href="#statement" @click="editLanguage = 'zh'">中文题面</a></dt>
-								<dd>{{ statements.zh.title || "待填写" }}</dd>
-							</div>
-							<div>
-								<dt><a href="#statement" @click="editLanguage = 'en'">英文题面</a></dt>
-								<dd>{{ statements.en.title || "待填写" }}</dd>
+							<div v-for="lang in availableLanguages" :key="lang">
+								<dt>
+									<a href="#statement" @click="editLanguage = lang">{{
+										languageName[lang]
+									}}</a>
+								</dt>
+								<dd>{{ statements[lang].title || "待填写" }}</dd>
 							</div>
 							<div>
 								<dt><a href="#statement">资源限制</a></dt>
@@ -258,15 +275,44 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 					<div>
 						<h2>编辑题面</h2>
 						<div class="mode-switch" role="group" aria-label="编辑语言">
-							<button
-								v-for="(label, lang) in languages"
+							<span
+								v-for="lang in availableLanguages"
 								:key="lang"
-								type="button"
-								:aria-pressed="editLanguage === lang"
-								@click="editLanguage = lang"
+								class="statement-language-tab"
 							>
-								{{ label }}
+								<button
+									type="button"
+									:aria-pressed="editLanguage === lang"
+									@click="editLanguage = lang"
+								>
+									{{ languages[lang] }}
+								</button>
+								<button
+									v-if="!singleStatement"
+									type="button"
+									class="language-action"
+									:aria-label="'移除' + languageName[lang]"
+									:title="'移除' + languageName[lang]"
+									@click="removeLanguage(lang)"
+								>
+									×
+								</button>
+							</span>
+							<button
+								v-if="singleStatement"
+								type="button"
+								class="language-action"
+								:aria-label="'添加' + languageName[otherLanguage(settings.default)]"
+								:title="'添加' + languageName[otherLanguage(settings.default)]"
+								@click="restoreLanguage"
+							>
+								+
 							</button>
+							<input
+								type="hidden"
+								name="statementLanguages"
+								:value="singleStatement ? settings.default : 'both'"
+							/>
 						</div>
 						<fieldset
 							class="language-fields"
@@ -296,7 +342,7 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 							label="默认语言"
 							name="default"
 							v-model="settings.default"
-							:options="Object.entries(languages).map(([value, label]) => ({ value, label }))"
+							:options="availableLanguages.map((value) => ({ value, label: languages[value] }))"
 						/>
 						<AppSelect
 							label="难度"
@@ -533,11 +579,10 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 							<small>{{ Object.keys(d.cases).length }} 个测试点</small>
 						</h2>
 						<p v-if="trialReport" role="status">
-							<a :href="trialReport" target="_blank" rel="noopener">查看本次单点试跑报告</a>
+							<a :href="trialReport" target="_blank" rel="noopener">查看本次测试报告</a>
 						</p>
 						<CaseTable
 							@error="showNotice"
-							:programs="d.programs"
 							:stage="stage"
 							:cases="d.cases"
 							:problem="p.id"
@@ -557,22 +602,6 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 								{{ label }}
 							</button>
 						</div>
-						<Form
-							v-show="dataMode === 'script'"
-							:key="formKeys.generate_script"
-							action-name="generate_script"
-							:revision="p.rev"
-						>
-							<label
-								>每行填写生成器、参数、整数种子和目标编号。$ 取最小空号。
-								<textarea
-									name="script"
-									required
-									rows="6"
-									placeholder="gen 100 42 > $&#10;gen 200 43 > 7"
-								></textarea></label
-							><button>加入批量计划</button>
-						</Form>
 						<PointUpload
 							v-for="mode in ['point', 'manual'] as const"
 							:key="mode + '-' + (formKeys[mode] ?? 0)"
@@ -598,24 +627,28 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 
 						<Form
 							v-show="dataMode === 'generate'"
-							:key="'generate-' + (formKeys.generate ?? 0)"
-							action-name="generate"
+							:key="'generate-' + (formKeys.generate_script ?? 0)"
+							action-name="generate_script"
 							:revision="p.rev"
 						>
 							<label
-								>测试点编号<input
+								>生成命令<textarea
+									name="script"
 									required
-									name="key"
-									inputmode="numeric"
-									:pattern="pointNumberPattern"
-									title="不带前导零的正整数" /></label
-							><AppSelect label="生成器" name="generator" required :options="generators" />
-							<label>参数（JSON 字符串数组）<input name="args" /></label
-							><label
-								>整数种子（最后一个参数）<input required name="seed" type="number"
-							/></label>
-							<label><input type="checkbox" name="replace" /> 替换同编号测试点</label
-							><button>加入生成计划</button>
+									rows="6"
+									placeholder="gen 100 42 > $&#10;gen 200 43 > 7"
+								></textarea>
+							</label>
+							<p class="muted">
+								每行一个测试点：生成器 参数… 整数种子 &gt; 编号。$
+								取最小空号，含空格的参数用英文双引号括起。
+							</p>
+							<p v-if="generators.length">可用生成器：{{ generators.join("、") }}</p>
+							<p v-else><a href="#programs">到出题程序添加生成器</a></p>
+							<label
+								><input type="checkbox" name="replace" /> 允许替换指定编号的已有测试点</label
+							>
+							<button>加入生成计划</button>
 						</Form>
 					</div>
 				</div>
@@ -661,3 +694,14 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 		</div>
 	</div>
 </template>
+
+<style scoped>
+.statement-language-tab {
+	display: inline-flex;
+	align-items: center;
+}
+.mode-switch .language-action {
+	min-width: 28px;
+	padding-inline: 4px;
+}
+</style>

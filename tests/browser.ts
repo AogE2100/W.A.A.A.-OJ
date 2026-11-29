@@ -182,12 +182,8 @@ if (process.argv.includes("--serve")) {
 		await verify(false);
 		await section("测试数据");
 		await page.getByRole("button", { name: "生成测试点", exact: true }).click();
-		await form("generate").locator("[name=key]").fill("2");
-		await form("generate").getByRole("combobox", { name: "生成器" }).click();
-		await page.getByRole("option", { name: "gen", exact: true }).click();
-		await form("generate").locator("[name=args]").fill('["0"]');
-		await form("generate").locator("[name=seed]").fill("42");
-		await form("generate").getByRole("button", { name: "加入生成计划" }).click();
+		await page.getByLabel("生成命令").fill("gen 0 42 > 2");
+		await page.getByRole("button", { name: "加入生成计划" }).click();
 		await verify(true);
 		await form("publish").locator("button").click();
 		await page.waitForURL(/\/p\/\d+$/);

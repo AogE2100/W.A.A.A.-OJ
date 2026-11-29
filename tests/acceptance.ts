@@ -174,13 +174,14 @@ try {
 	assert.equal(JSON.parse((await author.request(previewPath)).html).text.trim(), "289");
 	await player.get(previewPath, "denied");
 	await draft("generate", { key: "named", generator: "gen", seed: "42" }, {}, 400);
-	const trial = await draft("trial", { point: "1", solution: "alternative" });
+	const trial = await draft("trial", { point: "1" });
 	const trialResult = await report(author, trial);
 	assert.equal(trialResult.passed, true);
-	assert.deepEqual(
-		trialResult.rows?.map((row) => [row.point, row.program, row.actual]),
-		[["1", "alternative", "AC"]],
-	);
+	assert.deepEqual(trialResult.rows?.map((row) => [row.point, row.program, row.actual]).sort(), [
+		["1", "alternative", "AC"],
+		["1", "main", "AC"],
+		["1", "misses-zero", "AC"],
+	]);
 	assert.equal((await author.view(studio, "studio")).p.rev, pointRev);
 	await player.get(trial, "denied");
 	await author.get(trial + "/data", "denied");

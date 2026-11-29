@@ -611,7 +611,6 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, boo
 	auto report = [&](bool passed) -> Json { return {{"passed", passed}, {"rows", rows}}; };
 	const auto& programs = draft.at("programs");
 	const auto trial_point = trial ? draft.at("trialPoint").get<std::string>() : "";
-	const auto trial_solution = trial ? draft.value("trialSolution", "") : "";
 	const auto& localized = draft.at(draft.at("default").get<std::string>());
 	const bool answers = draft.value("submissionType", "source") == "answers";
 	bool has_wrong = std::any_of(programs.begin(), programs.end(), [](const Json& p) {
@@ -636,9 +635,6 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, boo
 	for (const auto& [id, p] : programs.items()) {
 		if (trial && p.at("role") == "generator" &&
 			id != draft.at("cases").at(trial_point).value("generator", ""))
-			continue;
-		if (!trial_solution.empty() && id != trial_solution && id != "main" && id != "validator" &&
-			id != "interactor" && p.at("role") != "generator")
 			continue;
 		auto dir = root / ("program-" + std::to_string(++program_number));
 		fs::create_directory(dir);
@@ -796,7 +792,7 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, boo
 	program_number = 0;
 	for (const auto& [id, p] : programs.items()) {
 		const std::string role = p.at("role");
-		if ((!trial_solution.empty() && id != trial_solution) || role == "generator" || role == "validator" || role == "interactor")
+		if (role == "generator" || role == "validator" || role == "interactor")
 			continue;
 		const std::string expected = role == "main" ? "AC" : role;
 		std::string overall = "AC";

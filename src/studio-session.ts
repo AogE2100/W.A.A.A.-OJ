@@ -92,7 +92,7 @@ export function useStudioSession(
 	async function finish(
 		kind: "verify" | "commit" | "trial",
 		onSaved?: () => void,
-		trial?: { point: string; solution: string },
+		trial?: { point: string },
 	) {
 		if (busy.value) return;
 		refresh();
@@ -148,11 +148,8 @@ export function useStudioSession(
 		if (busy.value) return;
 		const kind = action(form);
 		if (kind === "trial") {
-			const data = new FormData(form, event.submitter);
-			const point = data.get("point"),
-				solution = data.get("solution");
-			if (typeof point === "string" && typeof solution === "string")
-				await finish("trial", undefined, { point, solution });
+			const point = new FormData(form, event.submitter).get("point");
+			if (typeof point === "string") await finish("trial", undefined, { point });
 			return;
 		}
 		if (kind === "verify") {

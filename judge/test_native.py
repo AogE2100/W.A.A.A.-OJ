@@ -255,6 +255,26 @@ int main(int argc, char** argv) {
 			verified = json.loads(db.execute("SELECT verified FROM jobs").fetchone()[0])
 			self.assertEqual(verified["authorToolchain"], "waaa-author-1")
 
+	def test_trial_runs_all_solutions_on_one_point(self):
+		draft = {
+			"default": "en", "en": {}, "time": 1, "memory": 64,
+			"cases": {"1": {"source": "manual", "in": "1"}, "2": {"source": "manual", "in": "2"}},
+			"trialPoint": "2", "trialSolution": "main",
+			"programs": {
+				"main": {"role": "main", "language": "c", "code": '#include <stdio.h>\nint main(){puts("2");}'},
+				"validator": {"role": "validator", "language": "c", "code": "int main(){}"},
+				"wrong": {"role": "WA", "language": "c", "code": '#include <stdio.h>\nint main(){puts("0");}'},
+			},
+		}
+		with sqlite3.connect(self.work / "oj.sqlite") as db:
+			db.executescript((TESTLIB.parents[1] / "server/schema.sql").read_text())
+			db.execute("INSERT INTO jobs(kind,rev,payload) VALUES('trial',1,?)", (json.dumps(draft),))
+			db.commit()
+			subprocess.run([BINARY, "worker-once", self.work, TESTLIB], check=True, timeout=90)
+			report = json.loads(db.execute("SELECT result FROM jobs").fetchone()[0])
+			self.assertCountEqual([(r["point"], r["program"], r["actual"]) for r in report["rows"]],
+				[("2", "main", "AC"), ("2", "wrong", "WA")])
+
 	def test_expected_wa_requires_a_wrong_answer(self):
 		draft = {
 			"default": "en", "en": {"title": "Echo", "body": "Echo."}, "time": 1, "memory": 64,

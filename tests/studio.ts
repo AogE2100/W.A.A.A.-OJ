@@ -189,6 +189,7 @@ try {
 	await section("出题程序");
 	await page.locator('form:has(input[value="program"]) [name="code"]').fill("int main(){}");
 	await section("测试数据");
+	await page.getByRole("button", { name: "上传单点", exact: true }).click();
 	await page.locator('form:has(input[value="point"]) [name="key"]').fill("2");
 	await page.getByRole("button", { name: "加入测试点" }).click();
 	const banner = page.locator("body > .floating-notice[role=alert]");
@@ -249,6 +250,7 @@ try {
 	await publish(latest, 409);
 	// A staged file in the losing editor remains readable after another window commits.
 	await section("测试数据");
+	await page.getByRole("button", { name: "上传单点", exact: true }).click();
 	const pointForm = page.locator('form:has(input[value="point"])');
 	await pointForm.locator('[name="key"]').fill("7");
 	await pointForm.locator('[name="input_file"]').setInputFiles({
@@ -260,8 +262,8 @@ try {
 	const localRow = page
 		.getByRole("row")
 		.filter({ has: page.getByRole("cell", { name: "7", exact: true }) });
-	await localRow.getByRole("button", { name: "单点试跑" }).click();
-	await page.getByRole("link", { name: "查看本次单点试跑报告" }).waitFor();
+	await localRow.getByRole("button", { name: "测试" }).click();
+	await page.getByRole("link", { name: "查看本次测试报告" }).waitFor();
 	const trial = one("SELECT payload,verified FROM jobs WHERE kind='trial' ORDER BY id DESC")!;
 	assert.equal(JSON.parse(String(trial.payload)).trialPoint, "7");
 	assert.equal(trial.verified, null);
@@ -334,6 +336,7 @@ try {
 	// Leaving while an explicit upload is in flight must wait for the entry and the commit.
 	await open();
 	await section("测试数据");
+	await page.getByRole("button", { name: "上传单点", exact: true }).click();
 	const upload = page.locator('form:has(input[value="point"])');
 	await upload.locator('[name="key"]').fill("3");
 	await upload.locator('[name="input_file"]').setInputFiles({
@@ -489,6 +492,52 @@ try {
 	await remove.click();
 	await remove.waitFor({ state: "detached" });
 	assert.equal((await page.request.get(base + "/api/studio/" + discard)).status(), 404);
+	const generation = "/studio/" + (await createDraft());
+	const setup = blank();
+	setup.cases = { "1": { source: "manual", in: "original" } };
+	setup.programs.gen = { role: "generator", code: "int main(){}", language: "cpp", filename: "gen.cpp" };
+	run("UPDATE problems SET draft=? WHERE id=?", JSON.stringify(setup), Number(generation.split("/").pop()));
+	await page.goto(base + generation);
+	await section("测试数据");
+	await page.getByRole("button", { name: "生成测试点", exact: true }).click();
+	const commands = page.getByLabel("生成命令");
+	const plan = 'gen "small graph" 42 > $\ngen 99 > 1';
+	await commands.fill(plan);
+	await page.getByRole("button", { name: "加入生成计划" }).click();
+	await page.getByRole("alert").filter({ hasText: "同编号" }).waitFor();
+	assert.equal(await commands.inputValue(), plan);
+	await page.getByLabel("允许替换指定编号的已有测试点").check();
+	await exit();
+	await page.waitForURL(base + "/studio");
+	assert.deepEqual((await read(generation)).d.cases, {
+		"1": { source: "generated", generator: "gen", args: [], seed: "99" },
+		"2": { source: "generated", generator: "gen", args: ["small graph"], seed: "42" },
+	});
+	const bilingual = "/studio/" + (await createDraft());
+	await page.goto(base + bilingual + "#statement");
+	await field("zh_title").fill("中文草稿");
+	await page.getByRole("button", { name: "English", exact: true }).click();
+	await field("en_title").fill("English only");
+	await page.getByRole("button", { name: "移除中文题面" }).click();
+	await exit();
+	await page.waitForURL(base + "/studio");
+	const preview = await read(bilingual + "/preview?lang=zh");
+	assert.equal(preview.lang, "en");
+	assert.equal(preview.t.title, "English only");
+	await page.goto(base + bilingual + "#verify");
+	await page.getByRole("button", { name: "验题", exact: true }).click();
+	await page.waitForURL(/\/jobs\/\d+$/);
+	const snapshot = JSON.parse(
+		String(one("SELECT payload FROM jobs WHERE id=?", Number(page.url().split("/").pop()))!.payload),
+	);
+	assert.deepEqual(snapshot.zh, {});
+	assert.equal(snapshot.en.title, "English only");
+	await page.goto(base + bilingual + "#statement");
+	await page.getByRole("button", { name: "添加中文题面" }).click();
+	assert.equal(await field("zh_title").inputValue(), "中文草稿");
+	await exit();
+	await page.waitForURL(base + "/studio");
+	assert.equal((await read(bilingual + "/preview?lang=zh")).t.title, "中文草稿");
 	await page.goto(base + "/p/1001");
 	await page.getByRole("heading", { name: "先发布的题" }).waitFor();
 	console.log(

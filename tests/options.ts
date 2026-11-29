@@ -73,6 +73,13 @@ try {
 	await owner.goForward();
 	await owner.getByRole("heading", { name: "出题授权" }).waitFor();
 	assert.deepEqual(documents, []);
+	await owner
+		.locator("form")
+		.filter({ hasText: "owner" })
+		.getByRole("button", { name: "撤回出题权限" })
+		.click();
+	await owner.locator('body > [role="alert"]').filter({ hasText: "不能撤销管理员的出题权限" }).waitFor();
+	assert.equal((await owner.request.get("/api/studio")).status(), 200);
 	// Opening an OJ link from another site must preserve the signed-in account.
 	await owner.route("http://links.example.test/", (route) =>
 		route.fulfill({
@@ -141,6 +148,14 @@ try {
 			403,
 		);
 	}
+	await owner.goto("/admin");
+	const memberForm = owner.locator("form").filter({ hasText: "member" });
+	await memberForm.getByRole("button", { name: "授予出题权限" }).click();
+	await memberForm.getByRole("button", { name: "撤回出题权限" }).waitFor();
+	assert.equal((await member.request.get("/api/studio")).status(), 200);
+	await memberForm.getByRole("button", { name: "撤回出题权限" }).click();
+	await memberForm.getByRole("button", { name: "授予出题权限" }).waitFor();
+	assert.equal((await member.request.get("/api/studio")).status(), 403);
 	await member.goto("/options");
 	await member.getByLabel("用户名").waitFor();
 	assert.equal(await member.getByRole("link", { name: "管理用户" }).count(), 0);

@@ -193,6 +193,7 @@ export type Pages = {
 		})[];
 	};
 	problem: {
+		singleStatement?: boolean;
 		lang: "zh" | "en";
 		p: Problem;
 		d: Pick<Draft, "memory" | "time"> & {

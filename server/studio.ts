@@ -29,8 +29,16 @@ export function stageEdit(base: Base, uid: number, d: Draft) {
 }
 // Caller holds BEGIN IMMEDIATE from permission/revision checks through job creation.
 export function commitDraft(base: Base, uid: number, raw: string, verify: boolean) {
-	if (verify && !Object.keys((JSON.parse(raw) as Draft).cases).every(isPointNumber))
-		reject("测试点编号须为正整数");
+	let snapshot = raw;
+	if (verify) {
+		const draft = JSON.parse(raw) as Draft;
+		if (!Object.keys(draft.cases).every(isPointNumber)) reject("测试点编号须为正整数");
+		if (draft.singleStatement) {
+			// Keep the inactive translation in the author's draft only.
+			draft[draft.default === "zh" ? "en" : "zh"] = {};
+			snapshot = JSON.stringify(draft);
+		}
+	}
 	if (!verify && base.draft === raw) return "/studio";
 	const rev = base.rev + 1;
 	run("UPDATE problems SET draft=?,rev=?,modified_at=unixepoch() WHERE id=?", raw, rev, base.id);
@@ -40,7 +48,7 @@ export function commitDraft(base: Base, uid: number, raw: string, verify: boolea
 		base.id,
 		uid,
 		rev,
-		raw,
+		snapshot,
 	);
 	return "/jobs/" + job.lastInsertRowid;
 }
