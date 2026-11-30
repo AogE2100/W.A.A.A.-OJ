@@ -82,6 +82,7 @@ if (process.argv.includes("--serve")) {
 
 		await page.getByRole("link", { name: "出题", exact: true }).click();
 		await page.getByRole("button", { name: "新建题目" }).click();
+		await page.waitForURL(/\/studio\/\d+$/);
 		const studio = page.url();
 		const form = (action: string) =>
 			page

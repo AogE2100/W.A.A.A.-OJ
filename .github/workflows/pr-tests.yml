@@ -1,0 +1,59 @@
+name: PR full tests
+on: pull_request
+permissions:
+    contents: read
+concurrency:
+    group: pr-full-tests-${{ github.event.pull_request.number }}
+    cancel-in-progress: true
+jobs:
+    full-tests:
+        runs-on: ubuntu-24.04
+        timeout-minutes: 90
+        steps:
+            - uses: actions/checkout@v6
+              with:
+                  persist-credentials: false
+            - uses: voidzero-dev/setup-vp@v1.22.0
+              with:
+                  node-version-file: .node-version
+            - run: vp install --frozen-lockfile
+            - name: Check, unit-test and build the site
+              run: vp run verify
+
+            - name: Set up the judge environment
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y build-essential cmake pkg-config libcap-dev libseccomp-dev libsystemd-dev libsqlite3-dev nlohmann-json3-dev libyaml-cpp-dev
+                  git clone --depth 1 --branch v2.7 https://github.com/ioi/isolate.git "$RUNNER_TEMP/isolate"
+                  sudo make -C "$RUNNER_TEMP/isolate" install
+                  sudo systemctl daemon-reload
+                  sudo systemctl start isolate.service
+                  sudo bash judge/install-toolchains.sh
+            - name: Build CatSilicide and test csitest
+              run: |
+                  cmake -S judge -B judge/build -DCMAKE_BUILD_TYPE=Release
+                  cmake --build judge/build --parallel 2
+                  ctest --test-dir judge/build --output-on-failure
+            - name: Test the judge in isolate
+              run: python3 judge/test_native.py judge/build/catsilicide -v
+            - name: Test HTTP acceptance, contests and recovery
+              run: |
+                  vp run acceptance
+                  node tests/contests.ts
+                  vp run test:recovery
+
+            - name: Install Chromium for Playwright
+              run: vp exec playwright install --with-deps --only-shell chromium
+            - name: Test browser workflows
+              run: |
+                  node tests/options.ts
+                  node tests/announcements.ts
+                  node tests/contest-messages.ts
+                  node tests/problem-picker.ts
+                  vp run test:studio
+                  vp run browser
+
+            - name: Test full and split release packages
+              run: |
+                  bash deploy/package.sh "$RUNNER_TEMP/packages"
+                  bash tests/release.sh "$RUNNER_TEMP/packages"
