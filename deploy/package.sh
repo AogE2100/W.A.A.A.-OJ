@@ -39,8 +39,14 @@ kill "$web"
 wait "$web" || true
 trap 'rm -rf "$work"' EXIT
 tar -C "$work" -czf "$out/waaa-linux-$arch.tar.gz" oj judge
-if [[ ${COMPONENTS:-false} == true ]]; then
-	tar -C "$work" -czf "$out/waaa-oj-linux-$arch.tar.gz" oj
-	tar -C "$work" -czf "$out/catsilicide-linux-$arch.tar.gz" judge
-fi
+tar -C "$work" -czf "$out/waaa-oj-linux-$arch.tar.gz" oj
+judge_version=$(<judge/build/project-version.txt)
+library_version=$(<judge/build/csitest/project-version.txt)
+tar -C "$work" -czf "$out/catsilicide-$judge_version-linux-$arch.tar.gz" judge
+library="csitest-$library_version.tar.gz"
+tar -czf "$out/$library" csitest/{CMakeLists.txt,README.md,include,tests}
+tar -xzf "$out/$library" -C "$work"
+cmake -S "$work/csitest" -B "$work/library-build"
+cmake --build "$work/library-build" --parallel 2
+(cd "$work/library-build" && ctest --output-on-failure)
 (cd "$out" && for file in *.tar.gz; do sha256sum "$file" > "$file.sha256"; done)

@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
-project(CatSilicide LANGUAGES CXX)
+project(CatSilicide VERSION 0.1.0 LANGUAGES CXX)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/project-version.txt" "${PROJECT_VERSION}\n")
 find_package(nlohmann_json 3.7 REQUIRED)
 find_package(yaml-cpp REQUIRED)
 find_package(Threads REQUIRED)
