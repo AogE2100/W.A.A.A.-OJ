@@ -179,8 +179,8 @@
 		<code>TLE #7</code>。每次提交沿用其正式题目版本的配置。
 	</p>
 	<p>
-		<code>feedback.showCases</code> 控制提交结果页是否逐点显示测试点方块，默认开启。每个方块对应一个测试点，
-		悬停或点击可以查看该点的判定和运行指标；计分题按子任务分组显示。设为
+		<code>feedback.showCases</code> 控制提交结果页是否逐点显示测试点方块，默认开启。每个方块对应一个测试点并直接写出该点判定
+		（如 <code>AC</code>、<code>TLE</code>），悬停或点击可以查看用时、内存和得分；计分题按子任务分组显示。比赛进行中的提交不显示方块，赛后恢复显示。设为
 		<code>false</code> 后只显示整题判定。方块颜色本身就能看出哪一点未通过，若希望完全不暴露，请同时保持
 		<code>showFailedCase</code> 为 <code>false</code>。
 	</p>
