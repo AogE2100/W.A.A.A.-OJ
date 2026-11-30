@@ -42,18 +42,14 @@ onBeforeUnmount(() => clearTimeout(reset));
 	padding: 2px 7px;
 	white-space: nowrap;
 }
-.copy-fade-enter-active,
-.copy-fade-leave-active {
-	transition: opacity 120ms ease;
-}
-.copy-fade-enter-from,
-.copy-fade-leave-to {
-	opacity: 0;
-}
-@media (prefers-reduced-motion: reduce) {
+@media (prefers-reduced-motion: no-preference) {
 	.copy-fade-enter-active,
 	.copy-fade-leave-active {
-		transition: none;
+		transition: opacity 280ms linear;
+	}
+	.copy-fade-enter-from,
+	.copy-fade-leave-to {
+		opacity: 0;
 	}
 }
 .copy-caption {
