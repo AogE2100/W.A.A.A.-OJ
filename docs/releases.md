@@ -2,7 +2,7 @@
 
 推送到 `main` 会运行检查、构建和打包测试，通过后直接将本次构建的整包部署到生产站，无需版本标签。生产部署串行执行。如果等待期间 `main` 已更新，旧提交会跳过上线。其他分支的推送会运行检查并编译评测器。
 
-推送 `v1.2.3` 这类稳定版本标签会创建同名 GitHub Release，提供 Ubuntu 24.04 x86-64 整套运行包及校验文件。`v1.2.3-split` 标签会额外发布独立 OJ 包和独立评测包。标签发布和生产部署分别由各自的推送触发。
+推送版本标签（如 `v1.2.3` 或 `v1.2.3-rc.1`）会创建同名 GitHub Release，一次提供下面四个包及各自的 SHA-256 校验文件。带预发布标识的版本会标记为预发布。整站和 OJ 跟随标签版本，CatSilicide 和 csitest 的包名分别取自 [judge/CMakeLists.txt](../judge/CMakeLists.txt) 和 [csitest/CMakeLists.txt](../csitest/CMakeLists.txt) 中的 `project(... VERSION ...)`。准备发布时，在标签指向的提交里更新需要升版的组件。旧式 `-split` 标签已停用。
 
 ## 使用发布包
 
@@ -10,7 +10,8 @@
 
 - `waaa-linux-x64.tar.gz` 包含 `oj/` 和 `judge/`。Web 和 worker 需要能访问同一个本地 SQLite 数据目录与测试文件。
 - `waaa-oj-linux-x64.tar.gz` 包含 Vue 构建结果、业务服务、Node 和生产依赖。运行 `OJ_HOME="$PWD/data" oj/bin/node oj/server/web.ts`，默认监听 127.0.0.1:8080。使用相同的 OJ_HOME 运行 `oj/bin/node oj/server/admin.ts 用户名` 可授予管理员权限。已有账号保留原密码，新账号从标准输入设置密码。单开 Web 可用题库及业务页面，评测作业等待 worker。
-- `catsilicide-linux-x64.tar.gz` 包含原生程序、testlib、评分模板及工具链安装脚本。独立评测可运行 `judge/bin/catsilicide request.json 新的结果目录`。与 Web 配合时运行 `judge/bin/catsilicide worker "$PWD/data" "$PWD/judge/testlib"`。
+- `catsilicide-<版本>-linux-x64.tar.gz` 包含原生程序、testlib、评分模板及工具链安装脚本。独立评测可运行 `judge/bin/catsilicide request.json 新的结果目录`。与 Web 配合时运行 `judge/bin/catsilicide worker "$PWD/data" "$PWD/judge/testlib"`。
+- `csitest-<版本>.tar.gz` 是平台无关的 C++20 出题库源码包，内含头文件、CMake 工程、用法和测试。解包后可直接将 `csitest/include` 加入头文件路径，或执行 `cmake -S csitest -B build && cmake --build build && (cd build && ctest --output-on-failure)`。
 
 独立评测示例，在解包目录下执行。先完成下一节的评测机运行环境配置。
 
@@ -52,10 +53,10 @@ sudo -u waaa env OJ_HOME=/var/lib/waaa-oj /var/www/oj/current/oj/bin/node /var/w
 
 ## 本地验收发布包
 
-在已安装项目工具链、isolate 和语言运行时的 Linux 评测机上构建前端和原生评测器后，使用一个新的输出目录运行以下命令。验收会分别解包启动 OJ 和执行 C 程序，并比对整包与分包的内容。
+在已安装项目工具链、isolate 和语言运行时的 Linux 评测机上构建前端和原生评测器后，使用一个新的输出目录运行以下命令。验收会分别解包启动 OJ 和执行 C 程序，比对整包与两个运行分包的内容，并从独立源码包构建和测试出题库。
 
 ```sh
 packages=$(mktemp -d)
-COMPONENTS=true bash deploy/package.sh "$packages"
+bash deploy/package.sh "$packages"
 bash tests/release.sh "$packages"
 ```

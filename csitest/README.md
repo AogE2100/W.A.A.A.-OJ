@@ -30,4 +30,4 @@ cmake --build build
 (cd build && ctest --output-on-failure)
 ```
 
-同目录还提供生成器、答案检查器和交互器接口。参见 [用法、版本和与上游的行为对比](../docs/testlib-comparison.md)。
+同目录还提供生成器、答案检查器和交互器接口。参见 [用法、版本和与上游的行为对比](https://github.com/Siornya/W.A.A.A.-OJ/blob/main/docs/testlib-comparison.md)。

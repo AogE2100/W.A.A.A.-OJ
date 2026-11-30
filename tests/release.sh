@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Exercise the contents of the three Linux archives outside the build tree.
+# Exercise the contents of the four release archives outside the build tree.
 set -euo pipefail
 packages=$(cd "${1:?directory containing the release archives required}" && pwd)
 case $(uname -m) in
@@ -11,8 +11,11 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/full" "$work/split"
 cd "$packages"
-for part in waaa waaa-oj catsilicide; do
-	sha256sum -c "$part-linux-$arch.tar.gz.sha256"
+judge=(catsilicide-*-linux-"$arch".tar.gz)
+library=(csitest-*.tar.gz)
+[[ ${#judge[@]} == 1 && ${#library[@]} == 1 ]]
+for archive in "waaa-linux-$arch.tar.gz" "waaa-oj-linux-$arch.tar.gz" "${judge[0]}" "${library[0]}"; do
+	sha256sum -c "$archive.sha256"
 done
 tar -xf "waaa-linux-$arch.tar.gz" -C "$work/full"
 tar -xf "waaa-oj-linux-$arch.tar.gz" -C "$work/split"
@@ -38,7 +41,12 @@ try {
 	db.close();
 }
 JS
-tar -xf "$packages/catsilicide-linux-$arch.tar.gz" -C "$work/split"
+tar -xf "$packages/${library[0]}" -C "$work"
+cmake -S "$work/csitest" -B "$work/library-build"
+cmake --build "$work/library-build" --parallel 2
+(cd "$work/library-build" && ctest --output-on-failure)
+[[ ${library[0]} == "csitest-$(<"$work/library-build/project-version.txt").tar.gz" ]]
+tar -xf "$packages/${judge[0]}" -C "$work/split"
 diff -qr --no-dereference "$work/full" "$work/split"
 mkdir "$work/judge-only"
 mv "$work/split/judge" "$work/judge-only/"

@@ -42,4 +42,5 @@ W.A.A.A. OJ 是面向高校等组织内部的在线评测系统，同时提供�
 
 - 了解功能范围和数据流，见[功能特性列表](docs/features.md)、[架构与数据模型](docs/architecture.md)和 [Web 接口](docs/api.md)。
 - 验证工作台、评测器、比赛和恢复流程，见[测试与验收](docs/testing.md)。
-- 部署整站、使用独立 OJ 或评测器分包，见[发布与部署](docs/releases.md)。备份与恢复见[运行手册](docs/operations.md)。
+- 参与贡献、报告问题或提交 PR，见[贡献指南](CONTRIBUTING.md)。
+- 部署整站、使用独立 OJ、CatSilicide 或 csitest 出题库，见[发布与部署](docs/releases.md)。备份与恢复见[运行手册](docs/operations.md)。

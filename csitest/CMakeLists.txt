@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
-project(csitest LANGUAGES CXX)
+project(csitest VERSION 0.1.0 LANGUAGES CXX)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/project-version.txt" "${PROJECT_VERSION}\n")
 
 add_library(csitest INTERFACE)
 target_include_directories(csitest INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/include")
