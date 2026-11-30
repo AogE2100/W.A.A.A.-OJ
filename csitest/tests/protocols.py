@@ -7,6 +7,7 @@ import sys
 import tempfile
 
 tool = Path(sys.argv[1]).resolve()
+checker = Path(sys.argv[2]).resolve()
 
 def run(mode, *args, data=b''):
 	return subprocess.run([tool, mode, *args], input=data, capture_output=True, timeout=10)
@@ -116,7 +117,10 @@ with tempfile.TemporaryDirectory() as tmp:
 	def check(mode, expected, submitted, status):
 		a.write_text(expected)
 		o.write_text(submitted)
-		expect(run(mode,i,o,a,r),status)
+		if mode == 'partial':
+			expect(run(mode,i,o,a,r),status)
+		else:
+			expect(subprocess.run([checker,mode,i,o,a,r], capture_output=True, timeout=10),status)
 
 	for mode, expected, good, wrong in [
 		('lcmp','a b\nc',' a  b\nc','a\nb c'), ('fcmp','a b\nc','a b\nc','a  b\nc'),
@@ -128,6 +132,18 @@ with tempfile.TemporaryDirectory() as tmp:
 	]:
 		check(mode, expected, good, 0)
 		check(mode, expected, wrong, 1)
+	# A misspelled builtin is an author error, even when both files are empty.
+	for answer, output in [('', ''), ('', 'extra'), ('answer', '')]:
+		check('unknown-checker', answer, output, 3)
+	for invalid in ('01', '-0', '7x', '2147483648'):
+		check('icmp', '7', invalid, 2)
+		check('icmp', invalid, '7', 3)
+	check('ncmp', '-9223372036854775808 9223372036854775807', '-9223372036854775808\n9223372036854775807', 0)
+	check('ncmp', '1', '1 2', 1)
+	check('rcmp6', '1', '1 2', 2)
+	check('rcmp6', '1 2', '1', 2)
+	check('icmp', '7 extra', '7', 3)
+	check('partial', '', '10 extra', 2)
 	check('yesno','yes','maybe',2)
 	check('yesno','maybe','yes',3)
 	check('icmp','7','7 extra',2)

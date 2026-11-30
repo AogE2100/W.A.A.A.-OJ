@@ -1,4 +1,5 @@
 #include "engine.hpp"
+#include "csitest/builtin_rules.hpp"
 #include "dialogue.hpp"
 #include "files.hpp"
 #include "isolate.hpp"
@@ -243,7 +244,7 @@ Execution run_program(const Program& program, const fs::path& input, const fs::p
 	return result;
 }
 
-Json testlib_result(const Execution& r, const fs::path& root) {
+Json checker_result(const Execution& r, const fs::path& root) {
 	std::string verdict = "JE";
 	if (r.status == "OK")
 		verdict = "AC";
@@ -255,14 +256,15 @@ Json testlib_result(const Execution& r, const fs::path& root) {
 		if (r.exit_code == 7) {
 			std::ifstream report(root / "testlib-report");
 			double points;
-			if (report >> points && std::isfinite(points))
+			if (report >> points && std::isfinite(points) && points >= 0 &&
+				(report.eof() || std::isspace(report.peek())))
 				return {{"verdict", "POINTS"}, {"points", points}, {"execution", record(r)}};
 		}
 	}
 	return {{"verdict", verdict}, {"execution", record(r)}};
 }
 
-void keep_testlib_report(const Box& box, const fs::path& root) {
+void keep_checker_report(const Box& box, const fs::path& root) {
 	auto file = box.work / "testlib-report";
 	if (fs::is_regular_file(fs::symlink_status(file)) && fs::file_size(file) <= 65536)
 		fs::copy_file(file, root / "testlib-report");
@@ -291,8 +293,8 @@ Json check(const Program& checker, const fs::path& input, const fs::path& output
 	auto r = box.run({"./checker", "/data/input", "/data/output", "/data/answer", "testlib-report"},
 					 {10, 21, 256, feedback.empty() ? 1024 : 8192, 32}, "/dev/null", root / "stdout",
 					 root / "stderr");
-	keep_testlib_report(box, root);
-	auto result = testlib_result(r, root);
+	keep_checker_report(box, root);
+	auto result = checker_result(r, root);
 	if (fs::exists(box.work / "feedback/nextpass.in")) {
 		if (feedback.empty() || result.at("verdict") != "AC")
 			result["verdict"] = "JE";
@@ -358,8 +360,8 @@ Json execute_point(const Program& solution, const Task& task, const fs::path& in
 			auto manage = task.interactor->lang.run;
 			manage.insert(manage.end(), {"/data/input", "output", "/data/answer", "testlib-report"});
 			auto result = waaa::converse(participants, commands, limits, manager, manage, dir);
-			keep_testlib_report(manager, dir / "interactor");
-			auto decision = testlib_result(result.interactor, dir / "interactor");
+			keep_checker_report(manager, dir / "interactor");
+			auto decision = checker_result(result.interactor, dir / "interactor");
 			row["interactor"] = decision;
 			Execution user = result.contestants.front();
 			double cpu = 0;
@@ -690,18 +692,13 @@ std::optional<GenerationFailure> generate_points(const Program& generator, Json&
 	return std::nullopt;
 }
 
-fs::path checker_source(const Json& draft, const fs::path& root, const fs::path& vendor) {
+fs::path checker_source(const Json& draft, const fs::path& root) {
 	auto cfg = draft.value("checker", Json{{"kind", "lcmp"}});
 	auto kind = cfg.at("kind").get<std::string>();
-	static const std::set<std::string> allowed = {"lcmp", "yesno", "nyesno", "wcmp",  "fcmp",  "icmp",
-												  "ncmp", "uncmp", "dcmp",	 "rcmp4", "rcmp6", "rcmp9"};
-	if (allowed.count(kind)) {
-		if (!draft.contains("authorLibrary")) return vendor / "checkers" / (kind + ".cpp");
-		if (draft.at("authorLibrary") != "catsilicide-1") throw std::invalid_argument("unknown author library");
+	if (csitest::detail::find_builtin(kind)) {
 		write_file(root / "checker.cpp",
-			"#include \"csitest.hpp\"\nint main(int argc, char** argv) {\n"
-			"	return csitest::check(argc, argv, [](auto&, auto& out, auto& ans) {\n"
-			"		return csitest::compare(\"" + kind + "\", out, ans);\n	});\n}\n");
+			"#include \"csitest/builtin.hpp\"\nint main(int argc, char** argv) {\n"
+			"\treturn csitest::check_builtin(argc, argv, \"" + kind + "\");\n}\n");
 		return root / "checker.cpp";
 	}
 	if (kind != "custom")
@@ -761,7 +758,7 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, boo
 	if (!rows.empty())
 		return report(false);
 	const auto legacy = fs::is_regular_file(vendor / "testlib.h") ? vendor / "testlib.h" : fs::path{};
-	auto checker = build(author_language("cpp"), checker_source(draft, root, vendor), root / "checker-build",
+	auto checker = build(author_language("cpp"), checker_source(draft, root), root / "checker-build",
 						 legacy, nullptr, true);
 	if (checker.build.status != "OK") {
 		row("checker", "编译", "OK", checker.build.status,
@@ -1050,9 +1047,9 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, boo
 Json evaluate_site_job(const std::string& kind, Json draft, const Json& payload, const fs::path& root,
 					   const fs::path& vendor, Json& verified) {
 	if (kind == "verify" || kind == "trial") {
-		draft["authorLibrary"] = "catsilicide-1";
 		auto report = verify_draft(draft, root, vendor, kind == "trial");
 		if (kind == "verify" && report.at("passed").get<bool>()) {
+			draft.erase("authorLibrary"); // Older drafts may carry the retired builtin checker pin.
 			draft["authorToolchain"] = author_profile;
 			verified = std::move(draft);
 		}
@@ -1080,7 +1077,7 @@ Json evaluate_site_job(const std::string& kind, Json draft, const Json& payload,
 		request["input"] = (root / "input").string();
 	} else {
 		request["authorToolchain"] = draft.at("authorToolchain");
-		request["checker"] = checker_source(draft, root, vendor).string();
+		request["checker"] = checker_source(draft, root).string();
 		if (fs::is_regular_file(vendor / "testlib.h")) request["testlib"] = (vendor / "testlib.h").string();
 		request["roles"] = draft.value("roles", 1);
 		request["passes"] = draft.value("passes", 1);

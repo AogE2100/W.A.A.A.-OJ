@@ -301,7 +301,7 @@ int main(int argc,char** argv) {
 
 			job, report, snapshot = work("verify",draft)
 			self.assertTrue(report["passed"], report)
-			self.assertEqual(snapshot["authorLibrary"], "catsilicide-1")
+			self.assertNotIn("authorLibrary", snapshot)
 			problem = db.execute("INSERT INTO problems(rev,draft) VALUES(1,?)",(json.dumps(draft),)).lastrowid
 			version = db.execute("INSERT INTO versions(problem,rev,data,report) VALUES(?,1,?,?)",
 				(problem,json.dumps(snapshot),job)).lastrowid
@@ -429,7 +429,7 @@ int main(int argc,char** argv) {
 			_,pinned,_ = work("submit",{"language":"c","source":main},old_version)
 			self.assertEqual(pinned.get("verdict"),"AC",pinned)
 
-	def test_pinned_builtin_library(self):
+	def test_published_versions_use_current_builtin(self):
 		# Upstream icmp reads the first official integer. The new single-value rule checks the answer tail.
 		legacy = {"time": 2, "memory": 128, "authorToolchain":"waaa-author-1", "checker":{"kind":"icmp"},
 			"programs":{}, "cases":{"1":{"source":"manual","in":"","out":"7 note"}}}
@@ -443,14 +443,15 @@ int main(int argc,char** argv) {
 				versions.append(db.execute("INSERT INTO versions(problem,rev,data,report) VALUES(?,?,?,?)",
 					(pid,revision,json.dumps(snapshot),report)).lastrowid)
 			db.execute("UPDATE problems SET published=? WHERE id=?", (versions[-1],pid))
-			for version, verdict in zip(versions, ("AC","JE")):
+			for version in versions:
 				payload = json.dumps({"language":"c","source":'#include <stdio.h>\nint main(){puts("7");}'})
 				job = db.execute("INSERT INTO jobs(kind,problem,rev,payload,version) VALUES('submit',?,1,?,?)",
 					(pid,payload,version)).lastrowid
 				db.commit()
 				subprocess.run([BINARY,"worker-once",self.work,TESTLIB],check=True,timeout=90)
 				result = json.loads(db.execute("SELECT result FROM jobs WHERE id=?",(job,)).fetchone()[0])
-				self.assertEqual(result.get("verdict"),verdict,result)
+				self.assertEqual(result.get("verdict"), "JE", result)
+				self.assertEqual(result["cases"][0]["checker"]["execution"]["exitCode"], 3, result)
 
 	def test_independent_interaction_and_scoring(self):
 		tool = (TESTLIB.parents[1]/"example/a-plus-b").resolve()
@@ -869,6 +870,17 @@ int main(int argc,char** argv) {
 		self.assertFalse(list((self.work/"artifacts").iterdir()))
 		self.assertNotIn("output",json.loads(db.execute("SELECT result FROM jobs").fetchone()[0]))
 		db.close()
+
+	def test_malformed_checker_score(self):
+		request = {
+			"mode": "answers", "time": 1, "memory": 128,
+			"checker": self.write("chk.cpp", '#include <fstream>\nint main(int, char** argv) { std::ofstream(argv[4]) << "0.5oops"; return 7; }'),
+			"policy": str(Path(__file__).parent.resolve() / "presets/oi.yaml"),
+			"cases": {"1": {"input": self.write("input", ""), "answer": self.write("answer", ""),
+				"output": self.write("output", "")}},
+		}
+		report = self.execute(request, expected_je=True)
+		self.assertEqual(report["cases"][0]["checker"]["verdict"], "JE", report)
 
 	def test_numeric_checker_and_groups(self):
 		request = {
