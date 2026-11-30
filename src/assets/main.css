@@ -1163,6 +1163,7 @@ pre {
 :is(.page-contest, .page-contests, .page-list, .page-lists, .page-teams) .page-heading + p {
 	margin-block: 14px;
 }
+.list-actions,
 .registration-actions {
 	display: flex;
 	align-items: center;

@@ -42,6 +42,17 @@ try {
 	await page.getByRole("button", { name: "确认" }).click();
 	await page.waitForURL((url) => !url.pathname.startsWith("/account/login"));
 
+	await page.goto("/p/1001");
+	for (const scope of ["对外开放", "仅内部成员"]) {
+		const access = page.getByRole("combobox", { name: "题目开放范围" });
+		await access.click();
+		await page.getByRole("option", { name: scope }).click();
+		await page.getByRole("button", { name: "保存范围" }).click();
+		await page.getByRole("alert").filter({ hasText: "题目开放范围已保存" }).waitFor();
+		await page.reload();
+		assert.equal((await access.innerText()).trim(), scope);
+	}
+
 	for (const kind of ["比赛", "题单"]) {
 		const contest = kind === "比赛";
 		const route = contest ? "/contests" : "/lists";
@@ -135,7 +146,29 @@ try {
 	assert.equal(denied.status(), 403);
 	await guest.close();
 
-	await page.getByText("编辑题单", { exact: true }).click();
+	const editList = page.getByText("编辑题单", { exact: true });
+	await editList.click();
+	const selected = page.locator("ol").getByRole("listitem");
+	assert.deepEqual(await selected.locator(".selected-row > span").allTextContents(), [
+		"P1002 距离",
+		"P1000 潮汐",
+	]);
+	await selected.filter({ hasText: "潮汐" }).getByRole("button", { name: "删除" }).click();
+	await page.getByRole("combobox", { name: "搜索题目" }).fill("折线");
+	await page.getByRole("option", { name: /折线/ }).click();
+	await selected.filter({ hasText: "折线" }).getByRole("button", { name: "上移" }).click();
+	const save = page.getByRole("button", { name: "保存题单" });
+	const saveBox = await save.boundingBox();
+	const deleteBox = await page.getByRole("button", { name: "删除题单" }).boundingBox();
+	assert.ok(
+		saveBox &&
+			deleteBox &&
+			(deleteBox.x > saveBox.x + saveBox.width || deleteBox.y > saveBox.y + saveBox.height),
+	);
+	await save.click();
+	await page.getByRole("link", { name: "折线" }).waitFor();
+	assert.deepEqual(await page.getByRole("table").getByRole("link").allTextContents(), ["折线", "距离"]);
+	await editList.click();
 	page.once("dialog", (dialog) => dialog.dismiss());
 	await page.getByRole("button", { name: "删除题单" }).click();
 	const stale = await page.request.post("/api/lists/1", { form: { token, action: "delete", rev: 0 } });

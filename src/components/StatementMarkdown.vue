@@ -1,7 +1,8 @@
 <script lang="ts">
+import { katex } from "@mdit/plugin-katex";
 import MarkdownIt from "markdown-it";
 
-const markdown = new MarkdownIt({ html: false, breaks: true });
+const markdown = new MarkdownIt({ html: false, breaks: true }).use(katex, { output: "mathml" });
 </script>
 <script setup lang="ts">
 import { computed } from "vue";

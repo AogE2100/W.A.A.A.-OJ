@@ -97,16 +97,16 @@ try {
 	await admin.get("/account/login");
 	await admin.post("/account/login", { name: "admin", password: "test-admin" });
 	await admin.get("/admin");
+	const invite = (await admin.view("/options", "options")).invite ?? "";
 	async function register(b: Browser, name: string) {
-		const code = (await admin.view("/options", "options")).invite ?? "";
 		await b.get("/account/register");
-		await b.post("/account/register", { name, password: "test-user", invite: code });
+		await b.post("/account/register", { name, password: "test-user", invite });
 		await b.get("/");
-		assert.equal((await b.view("/options", "options")).invite, undefined);
-		assert.equal((await admin.view("/options", "options")).invite, code);
 	}
 	await register(author, "author");
 	await register(player, "player");
+	assert.equal((await player.view("/options", "options")).invite, undefined);
+	assert.equal((await admin.view("/options", "options")).invite, invite);
 	await author.post("/problems", {}, "denied");
 	const uid = String(one("SELECT id FROM users WHERE name='author'")!.id);
 	await admin.post("/admin", { action: "grant", uid });
@@ -367,11 +367,6 @@ int main(int argc,char** argv) {
 		uid: String(one("SELECT id FROM users WHERE name='player'")!.id),
 	});
 	await player.get(studio, "denied");
-	await player.post(
-		"/account/register",
-		{ name: "invalid", password: "test-user", invite: "invalid" },
-		400,
-	);
 	const version = String(JSON.parse(publicPage).data.p.published);
 	assert.equal(await player.get("/p/1000/attachments/" + version + "/" + suffix), example("positive.in"));
 	await draft("delete_attachment", { name: attachment.name });

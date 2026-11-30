@@ -2,12 +2,17 @@
 import { computed, nextTick, ref, useId } from "vue";
 import type { ProblemChoice } from "../types/page.ts";
 
-const props = defineProps<{ choices: ProblemChoice[]; name: string; label: string }>();
+const props = defineProps<{
+	choices: ProblemChoice[];
+	name: string;
+	label: string;
+	initialSelection?: ProblemChoice[];
+}>();
 const id = useId();
 const query = ref("");
 const focused = ref(false);
 const active = ref(-1);
-const selected = ref<ProblemChoice[]>([]);
+const selected = ref<ProblemChoice[]>([...(props.initialSelection ?? [])]);
 const matches = computed(() => {
 	const term = query.value.trim().toLowerCase();
 	if (!term) return [];

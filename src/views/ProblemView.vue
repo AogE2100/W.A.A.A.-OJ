@@ -10,6 +10,7 @@ import CopyStatement from "../components/CopyStatement.vue";
 import { mainSections, statementLabels, attachmentPath, inputPath } from "../statement-markdown.ts";
 import StatementSamples from "../components/StatementSamples.vue";
 import type { Pages } from "../types/page.ts";
+const emit = defineEmits<{ accessSaved: [] }>();
 const props = defineProps<Pages["problem"] & { logged: boolean }>();
 const english = computed(() => props.lang === "en");
 const eventQuery = computed(() => (props.p.contest ? "&contest=" + props.p.contest : ""));
@@ -154,7 +155,14 @@ const labels = computed(() => statementLabels(props.lang));
 			<section v-if="info?.externalOpen !== undefined" class="sheet">
 				<h2 id="problem-access-heading">题目开放范围</h2>
 				<p v-if="info.accessLocked">赛题开放范围由对外比赛统一决定，赛后可调整。</p>
-				<Form v-else :target="'/p/' + p.id + '/access'" inline-feedback class="problem-access-form">
+				<Form
+					v-else
+					:target="'/p/' + p.id + '/access'"
+					inline-feedback
+					floating-feedback
+					class="problem-access-form"
+					@saved="emit('accessSaved')"
+				>
 					<AppSelect
 						label="题目开放范围"
 						hide-label

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, provide, ref, shallowRef, watch } from "vue";
+import { computed, defineAsyncComponent, onUnmounted, provide, ref, shallowRef, watch } from "vue";
 import { useRoute } from "vue-router";
 import { fetchPage, router } from "./router.ts";
 import loneTrailAvatar from "./assets/lone-trail-avatar.png";
@@ -19,15 +19,16 @@ import AdminView from "./views/AdminView.vue";
 import HistoryView from "./views/HistoryView.vue";
 import type { Page } from "./types/page.ts";
 import { useSkin } from "./theme/local.ts";
+import FloatingNotice from "./components/FloatingNotice.vue";
 import RailIcon from "./components/RailIcon.vue";
 import OptionsView from "./views/OptionsView.vue";
 import AuthorView from "./views/AuthorView.vue";
 import StudioView from "./views/StudioView.vue";
-import ProblemView from "./views/ProblemView.vue";
 import SubmitView from "./views/SubmitView.vue";
 import HelpView from "./views/HelpView.vue";
 import JobView from "./views/JobView.vue";
 
+const ProblemView = defineAsyncComponent(() => import("./views/ProblemView.vue"));
 const view = shallowRef<Page>();
 const fullAccess = computed(() => !!view.value && (!view.value.user?.external || !!view.value.user.admin));
 const contestActive = computed(() => {
@@ -77,6 +78,12 @@ provide(
 let timer: ReturnType<typeof setTimeout>;
 const route = useRoute();
 const pageKey = ref(0);
+const accessNoticeKey = ref(0);
+const showAccessNotice = ref(false);
+function confirmAccessSaved() {
+	accessNoticeKey.value++;
+	showAccessNotice.value = true;
+}
 const avatarRevision = ref(0);
 let refresh: AbortController | undefined;
 function show(next: Page) {
@@ -132,6 +139,12 @@ onUnmounted(() => {
 </script>
 
 <template>
+	<FloatingNotice
+		v-if="showAccessNotice"
+		:key="accessNoticeKey"
+		message="题目开放范围已保存"
+		@dismiss="showAccessNotice = false"
+	/>
 	<a class="skip" href="#content">跳到主要内容</a>
 	<nav class="site-rail" aria-label="主导航">
 		<span class="rail-brand" title="W.A.A.A. OJ">
@@ -280,7 +293,12 @@ onUnmounted(() => {
 		<AdminView v-else-if="view.page === 'admin'" v-bind="view.data" />
 		<AuthorView v-else-if="view.page === 'author'" v-bind="view.data" />
 		<StudioView v-else-if="view.page === 'studio'" v-bind="view.data" />
-		<ProblemView v-else-if="view.page === 'problem'" v-bind="view.data" :logged="!!view.user" />
+		<ProblemView
+			v-else-if="view.page === 'problem'"
+			v-bind="view.data"
+			:logged="!!view.user"
+			@access-saved="confirmAccessSaved"
+		/>
 		<SubmitView v-else-if="view.page === 'submit'" v-bind="view.data" />
 		<JobView v-else-if="view.page === 'job'" v-bind="view.data" />
 		<HistoryView v-else-if="view.page === 'history'" v-bind="view.data" />
