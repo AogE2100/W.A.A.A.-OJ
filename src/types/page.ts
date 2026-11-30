@@ -15,6 +15,7 @@ type Team = { id: number; name: string };
 type TeamInfo = Team & { captain: number; joined: number; rating: number; members: Team[] };
 type Event = { id: number; name: string; start: number; end: number };
 type Job = {
+	revision?: number;
 	number?: number | null;
 	contest?: number;
 	judgement?: number;

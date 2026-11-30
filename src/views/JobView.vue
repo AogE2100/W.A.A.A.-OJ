@@ -8,7 +8,8 @@ defineProps<Pages["job"]>();
 <template>
 	<p class="meta">{{ j.number ? "P" + j.number : "未发布草稿" }}</p>
 	<h1 class="section-bar">
-		{{ j.kind === "trial" ? "测试报告" : j.kind === "verify" ? "验题报告" : "提交结果" }} #{{ j.id }}
+		<template v-if="j.kind === 'verify'">验题报告 r{{ j.revision }}</template>
+		<template v-else>{{ j.kind === "trial" ? "测试报告" : "提交结果" }} #{{ j.id }}</template>
 	</h1>
 	<p v-if="j.state !== 'done'" role="status">
 		{{ j.state === "queued" ? "排队中，等待 worker" : "评测中" }}

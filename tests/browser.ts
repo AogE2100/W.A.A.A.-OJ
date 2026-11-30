@@ -92,6 +92,10 @@ if (process.argv.includes("--serve")) {
 				.getByRole("navigation", { name: "工作台章节" })
 				.getByRole("link", { name, exact: true })
 				.click();
+		const openCases = async () => {
+			await section("测试数据");
+			await page.getByRole("link", { name: "评测测试点", exact: true }).click();
+		};
 		await section("题面");
 		await form("statement").locator('[name="zh_title"]').fill("整数平方");
 		await form("statement").locator('[name="zh_body"]').fill("输出 n 的平方。");
@@ -100,7 +104,6 @@ if (process.argv.includes("--serve")) {
 		await form("statement").locator('[name="en_explanation"]').fill("Seven squared equals forty-nine.");
 		await form("statement").locator('[name="en_title"]').fill("Integer square");
 		await section("测试数据");
-		await page.getByRole("link", { name: "公共样例", exact: true }).click();
 		for (const [input, output] of [
 			["7", "49"],
 			["3", "9"],
@@ -145,7 +148,7 @@ if (process.argv.includes("--serve")) {
 				},
 			]);
 		await form("program").getByRole("button", { name: "加入程序列表" }).click();
-		await section("测试数据");
+		await openCases();
 		await page.getByRole("group", { name: "添加方式" }).getByRole("button", { name: "导入 ZIP" }).click();
 		await form("zip").locator("[name=archive]").setInputFiles("example/ordinary.zip");
 		await form("zip").locator("button").click();
@@ -175,10 +178,10 @@ if (process.argv.includes("--serve")) {
 			await page.getByRole("link", { name: "返回工作台" }).click();
 		}
 		await verify(false);
-		await section("测试数据");
+		await openCases();
 		await invalidRow.getByRole("button", { name: "删除", exact: true }).click();
 		await verify(false);
-		await section("测试数据");
+		await openCases();
 		await page.getByRole("button", { name: "生成测试点", exact: true }).click();
 		await page.getByLabel("生成命令").fill("generator 0 42 > 2");
 		await page.getByRole("button", { name: "加入生成计划" }).click();
