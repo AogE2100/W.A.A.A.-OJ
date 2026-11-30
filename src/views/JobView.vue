@@ -6,13 +6,21 @@ import ResultCases from "../components/ResultCases.vue";
 import Form from "../components/ActionForm.vue";
 import type { Pages } from "../types/page.ts";
 const props = defineProps<Pages["job"]>();
-// Live update without hammering the server: one indexed status probe, backing off
-// from 1.2s to 12s, paused while the tab is hidden and capped at ten minutes.
+// The page subscribes to a server-sent state stream, so it switches to the result the
+// moment the worker finishes. Polling stays as a fallback when EventSource is unavailable.
 const POLL_DELAYS = [1200, 2500, 4000, 6000, 9000, 12000];
 const POLL_DEADLINE = 10 * 60 * 1000;
+let source: EventSource | undefined;
 let poll: ReturnType<typeof setTimeout> | undefined;
 let attempts = 0;
 let deadline = 0;
+let polling = false;
+function finish() {
+	source?.close();
+	source = undefined;
+	clearTimeout(poll);
+	location.reload();
+}
 async function check() {
 	if (props.j.state === "done") return;
 	if (document.hidden) {
@@ -24,7 +32,7 @@ async function check() {
 		if (response.ok) {
 			const { state } = (await response.json()) as { state: string };
 			if (state === "done") {
-				location.reload();
+				finish();
 				return;
 			}
 		}
@@ -36,20 +44,43 @@ async function check() {
 	attempts++;
 	poll = setTimeout(check, Math.round(base * (0.85 + Math.random() * 0.3)));
 }
-function wake() {
-	if (document.hidden) return;
-	clearTimeout(poll);
+function startPolling() {
+	if (polling || props.j.state === "done") return;
+	polling = true;
+	deadline = Date.now() + POLL_DEADLINE;
 	void check();
+}
+function startPush() {
+	if (typeof EventSource === "undefined") {
+		startPolling();
+		return;
+	}
+	source = new EventSource("/api/jobs/" + props.j.id + "/events");
+	source.addEventListener("state", (event) => {
+		const { state } = JSON.parse((event as MessageEvent<string>).data) as { state: string };
+		if (state === "done") finish();
+	});
+	source.onerror = () => {
+		source?.close();
+		source = undefined;
+		startPolling();
+	};
+}
+function onVisible() {
+	if (!document.hidden && polling) {
+		clearTimeout(poll);
+		void check();
+	}
 }
 onMounted(() => {
 	if (props.j.state === "done") return;
-	deadline = Date.now() + POLL_DEADLINE;
-	document.addEventListener("visibilitychange", wake);
-	void check();
+	startPush();
+	document.addEventListener("visibilitychange", onVisible);
 });
 onUnmounted(() => {
+	source?.close();
 	clearTimeout(poll);
-	document.removeEventListener("visibilitychange", wake);
+	document.removeEventListener("visibilitychange", onVisible);
 });
 </script>
 <template>

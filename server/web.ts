@@ -1210,9 +1210,8 @@ routes.get("/jobs/:jid", (req, res) => {
 		r,
 	});
 });
-// Minimal status probe for the job page's live update loop: one indexed lookup, no page payload.
-routes.get("/jobs/:jid/state", (req, res) => {
-	res.set("Cache-Control", "no-store");
+// Shared by the live status routes: one indexed lookup plus the same access rules as the page.
+function jobForViewer(req: Request, res: Response) {
 	const uid = logged(res);
 	const j =
 		one("SELECT id,user,kind,problem,state FROM jobs WHERE id=?", Number(req.params.jid)) ??
@@ -1227,7 +1226,76 @@ routes.get("/jobs/:jid/state", (req, res) => {
 		if (!(j.kind === "submit" && participation && (participation.member || res.locals.g.user.admin)))
 			reject("只能查看自己的提交", 403);
 	}
+	return j;
+}
+type JobWatcher = (state: string) => void;
+const jobWatchers = new Map<number, Set<JobWatcher>>();
+let jobWatcherTimer: ReturnType<typeof setInterval> | undefined;
+// One shared query per tick serves every open page, however many pages are waiting.
+function watchJob(id: number, watcher: JobWatcher) {
+	const listeners = jobWatchers.get(id) ?? new Set<JobWatcher>();
+	listeners.add(watcher);
+	jobWatchers.set(id, listeners);
+	if (!jobWatcherTimer) {
+		jobWatcherTimer = setInterval(() => {
+			if (!jobWatchers.size) return;
+			const ids = [...jobWatchers.keys()];
+			const query = `SELECT id,state FROM jobs WHERE id IN (${ids.map(() => "?").join(",")})`;
+			for (const row of all(query, ...ids)) {
+				for (const listener of jobWatchers.get(Number(row.id)) ?? []) listener(String(row.state));
+			}
+		}, 500);
+		(jobWatcherTimer as { unref?: () => void }).unref?.();
+	}
+	return () => {
+		const listeners = jobWatchers.get(id);
+		listeners?.delete(watcher);
+		if (listeners && listeners.size === 0) jobWatchers.delete(id);
+		if (jobWatchers.size === 0 && jobWatcherTimer) {
+			clearInterval(jobWatcherTimer);
+			jobWatcherTimer = undefined;
+		}
+	};
+}
+// Fallback probe for browsers or proxies without EventSource support.
+routes.get("/jobs/:jid/state", (req, res) => {
+	res.set("Cache-Control", "no-store");
+	const j = jobForViewer(req, res);
 	res.json({ state: j.state });
+});
+// Push state changes over one stream so the page reloads the moment the worker is done.
+routes.get("/jobs/:jid/events", (req, res) => {
+	const j = jobForViewer(req, res);
+	res.set({
+		"Content-Type": "text/event-stream",
+		"Cache-Control": "no-store, no-transform",
+		Connection: "keep-alive",
+		"X-Accel-Buffering": "no",
+	});
+	res.flushHeaders();
+	res.write(`event: state\ndata: ${JSON.stringify({ state: String(j.state) })}\n\n`);
+	if (j.state === "done" || jobWatchers.size >= 200) {
+		res.end();
+		return;
+	}
+	let last = String(j.state);
+	let detach = () => {};
+	const heartbeat = setInterval(() => res.write(": keep-alive\n\n"), 20000);
+	(heartbeat as { unref?: () => void }).unref?.();
+	const cleanup = () => {
+		clearInterval(heartbeat);
+		detach();
+	};
+	detach = watchJob(Number(j.id), (state) => {
+		if (state === last) return;
+		last = state;
+		res.write(`event: state\ndata: ${JSON.stringify({ state })}\n\n`);
+		if (state === "done") {
+			cleanup();
+			res.end();
+		}
+	});
+	req.on("close", cleanup);
 });
 routes.get("/jobs/:jid/output", (req, res) => {
 	const uid = logged(res);
