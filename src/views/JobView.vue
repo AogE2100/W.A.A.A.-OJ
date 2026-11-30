@@ -6,25 +6,51 @@ import ResultCases from "../components/ResultCases.vue";
 import Form from "../components/ActionForm.vue";
 import type { Pages } from "../types/page.ts";
 const props = defineProps<Pages["job"]>();
-// Reload once the worker finishes so the spinning placeholders become the real grid.
-let poll: ReturnType<typeof setInterval> | undefined;
+// Live update without hammering the server: one indexed status probe, backing off
+// from 1.2s to 12s, paused while the tab is hidden and capped at ten minutes.
+const POLL_DELAYS = [1200, 2500, 4000, 6000, 9000, 12000];
+const POLL_DEADLINE = 10 * 60 * 1000;
+let poll: ReturnType<typeof setTimeout> | undefined;
+let attempts = 0;
+let deadline = 0;
+async function check() {
+	if (props.j.state === "done") return;
+	if (document.hidden) {
+		poll = setTimeout(check, 5000);
+		return;
+	}
+	try {
+		const response = await fetch("/api/jobs/" + props.j.id + "/state", { cache: "no-store" });
+		if (response.ok) {
+			const { state } = (await response.json()) as { state: string };
+			if (state === "done") {
+				location.reload();
+				return;
+			}
+		}
+	} catch {
+		// Ignore transient network errors; the next attempt retries.
+	}
+	if (Date.now() >= deadline) return;
+	const base = POLL_DELAYS[Math.min(attempts, POLL_DELAYS.length - 1)];
+	attempts++;
+	poll = setTimeout(check, Math.round(base * (0.85 + Math.random() * 0.3)));
+}
+function wake() {
+	if (document.hidden) return;
+	clearTimeout(poll);
+	void check();
+}
 onMounted(() => {
 	if (props.j.state === "done") return;
-	poll = setInterval(async () => {
-		try {
-			const response = await fetch("/api/jobs/" + props.j.id);
-			if (!response.ok) return;
-			const payload = (await response.json()) as { data: { j: { state: string } } };
-			if (payload.data.j.state === "done") {
-				clearInterval(poll);
-				location.reload();
-			}
-		} catch {
-			// Keep polling through transient network errors.
-		}
-	}, 2000);
+	deadline = Date.now() + POLL_DEADLINE;
+	document.addEventListener("visibilitychange", wake);
+	void check();
 });
-onUnmounted(() => clearInterval(poll));
+onUnmounted(() => {
+	clearTimeout(poll);
+	document.removeEventListener("visibilitychange", wake);
+});
 </script>
 <template>
 	<p class="meta">{{ j.number ? "P" + j.number : "未发布草稿" }}</p>

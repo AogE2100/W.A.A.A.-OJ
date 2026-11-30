@@ -1210,6 +1210,25 @@ routes.get("/jobs/:jid", (req, res) => {
 		r,
 	});
 });
+// Minimal status probe for the job page's live update loop: one indexed lookup, no page payload.
+routes.get("/jobs/:jid/state", (req, res) => {
+	res.set("Cache-Control", "no-store");
+	const uid = logged(res);
+	const j =
+		one("SELECT id,user,kind,problem,state FROM jobs WHERE id=?", Number(req.params.jid)) ??
+		reject("无此记录", 404);
+	if (j.kind === "verify" || j.kind === "trial") problem(Number(j.problem), res, true);
+	else if (j.user !== uid) {
+		const participation = one(
+			"SELECT e.contest, EXISTS(SELECT 1 FROM contest_roster r WHERE r.entry=e.id AND r.user=?) AS member FROM contest_jobs cj JOIN contest_entries e ON e.id=cj.entry WHERE cj.job=?",
+			uid,
+			j.id,
+		);
+		if (!(j.kind === "submit" && participation && (participation.member || res.locals.g.user.admin)))
+			reject("只能查看自己的提交", 403);
+	}
+	res.json({ state: j.state });
+});
 routes.get("/jobs/:jid/output", (req, res) => {
 	const uid = logged(res);
 	const j = one(
