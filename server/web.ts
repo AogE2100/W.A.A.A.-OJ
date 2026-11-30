@@ -1143,10 +1143,16 @@ routes.get("/jobs/:jid", (req, res) => {
 	const raw = JSON.parse(String(result ?? "{}"));
 	delete raw.markupAttempt;
 	const judgement = one("SELECT id FROM judgements WHERE submission_id=? AND current=1", j.id);
+	// Contest submissions stay opaque while the contest runs; the grid returns after it ends.
+	const contestEnd = participation
+		? one("SELECT ends_at FROM contest_settings WHERE contest=?", participation.contest)?.ends_at
+		: undefined;
+	const inRunningContest = typeof contestEnd === "number" && Date.now() / 1000 < Number(contestEnd);
 	const metricsVisible = !participation || raw.showPerformance === true;
-	const cases = ["verify", "trial"].includes(String(j.kind))
-		? undefined
-		: reportedCases(raw, metricsVisible);
+	const cases =
+		inRunningContest || ["verify", "trial"].includes(String(j.kind))
+			? undefined
+			: reportedCases(raw, metricsVisible);
 	const r =
 		j.kind === "verify" || j.kind === "trial"
 			? raw

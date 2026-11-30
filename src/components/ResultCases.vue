@@ -58,7 +58,7 @@ function label(point: CaseResult) {
 						:title="label(point)"
 						@click="selected = point.id"
 					>
-						{{ point.id }}
+						{{ verdictText(point) }}
 					</button>
 				</li>
 			</ol>
@@ -70,12 +70,6 @@ function label(point: CaseResult) {
 				{{ selectedCase.memoryKiB }} KiB
 			</template>
 			<template v-if="selectedCase.points !== undefined">· 得分 {{ selectedCase.points }}</template>
-		</p>
-		<p class="case-legend muted">
-			<span class="case-block good" aria-hidden="true"></span>通过
-			<span class="case-block warning" aria-hidden="true"></span>部分分 / 评测异常
-			<span class="case-block bad" aria-hidden="true"></span>未通过
-			<span class="case-block" aria-hidden="true"></span>未运行
 		</p>
 	</section>
 </template>
@@ -94,25 +88,30 @@ function label(point: CaseResult) {
 	margin: 0 0 6px;
 }
 .case-grid {
-	display: flex;
-	flex-wrap: wrap;
+	display: grid;
+	grid-template-columns: repeat(10, minmax(0, 1fr));
 	gap: 6px;
 	margin: 0;
 	padding: 0;
 	list-style: none;
 }
+.case-grid > li {
+	display: grid;
+}
 .case-block {
-	display: inline-grid;
+	display: grid;
 	place-items: center;
-	min-inline-size: 2.2rem;
-	block-size: 2.2rem;
-	padding-inline: 4px;
+	inline-size: 100%;
+	aspect-ratio: 1;
+	padding: 0 2px;
 	border: 1px solid var(--line);
 	border-radius: 3px;
 	background: var(--surface);
 	color: var(--ink);
 	font: inherit;
-	font-variant-numeric: tabular-nums;
+	font-size: 0.95rem;
+	font-weight: 600;
+	letter-spacing: 0.02em;
 	cursor: pointer;
 }
 .case-block.good {
@@ -138,14 +137,9 @@ function label(point: CaseResult) {
 .case-readout {
 	margin-block-start: 10px;
 }
-.case-legend {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 6px 10px;
-	margin-block-start: 10px;
-}
-.case-legend .case-block {
-	cursor: default;
+@media (max-width: 720px) {
+	.case-grid {
+		grid-template-columns: repeat(5, minmax(0, 1fr));
+	}
 }
 </style>
