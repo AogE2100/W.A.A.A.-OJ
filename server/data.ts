@@ -142,6 +142,9 @@ function generatorTokens(text: string, line: number) {
 	}
 	return tokens;
 }
+const zipEntryLimit = 2 * 1024 ** 2;
+export const zipSizeLimit = 10 * 1024 ** 2;
+
 export async function archive(buffer: Buffer): Promise<Record<string, Point>> {
 	const zip = await yauzl
 		.fromBufferPromise(buffer, { strictFileNames: true })
@@ -171,9 +174,9 @@ export async function archive(buffer: Buffer): Promise<Record<string, Point>> {
 			if (folder !== undefined && parent !== folder) reject("测试点文件须放在同一个目录：" + name);
 			folder = parent;
 			if (++count > 128) reject("ZIP 最多包含 128 个测试点文件");
-			if (entry.uncompressedSize > limit) reject(name + " 解压后超过 256 KiB");
-			if ((total += entry.uncompressedSize) > 4 * 1024 ** 2)
-				reject("ZIP 解压后的测试数据总量超过 4 MiB");
+			if (entry.uncompressedSize > zipEntryLimit) reject(name + " 解压后超过 2 MiB");
+			if ((total += entry.uncompressedSize) > zipSizeLimit)
+				reject("ZIP 解压后的测试数据总量超过 10 MiB");
 			const point = (points[match[1]] ??= { source: "zip" });
 			const part = match[2] as "in" | "out";
 			if (point[part] !== undefined) reject("ZIP 包含重复测试点文件：" + name);
@@ -273,6 +276,7 @@ export function edit(
 				file.originalname.length > 160
 			)
 				reject("附件文件名无效");
+			if (file.buffer.length > 4 * 1024 ** 2) reject("附件超过 4 MiB");
 			const entries = (d.publicFiles ??= []);
 			if (entries.some((a) => a.name === file.originalname)) reject("已有同名附件，请先移除旧文件");
 			if (entries.length >= 16) reject("每题最多 16 个附件");
@@ -429,12 +433,21 @@ export function edit(
 			const points = Number(f.points);
 			if (expected === "POINTS" && (!f.points?.trim() || !Number.isFinite(points)))
 				reject("请填写预期原始分");
+			const group = bounded(f.group ?? "");
+			if (
+				group &&
+				(tool !== "validator" ||
+					Buffer.byteLength(group) > 128 ||
+					Array.from(group).some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127))
+			)
+				reject("validator 测试分组须为 YAML 中的有效组名");
 			d.toolTests ??= {};
 			d.toolTests[key(f.key)] = {
 				tool,
 				input: bounded(f.input),
-				output: bounded(f.output),
-				answer: bounded(f.answer),
+				output: tool === "checker" ? bounded(f.output) : "",
+				answer: tool === "checker" ? bounded(f.answer) : "",
+				...(group && { group }),
 				expected,
 				...(expected === "POINTS" && { points }),
 			};
@@ -503,5 +516,15 @@ export function edit(
 		default:
 			reject("未知操作");
 	}
-	if (Buffer.byteLength(JSON.stringify(d)) > 8 * 1024 ** 2) reject("草稿超过 8 MiB");
+	// Measure imported files as UTF-8 data, independently of JSON escaping and other draft material.
+	let importedBytes = 0;
+	const cases: Draft["cases"] = {};
+	for (const [id, point] of Object.entries(d.cases)) {
+		if (point.source === "zip") {
+			importedBytes += Buffer.byteLength(point.in ?? "") + Buffer.byteLength(point.out ?? "");
+			cases[id] = { ...point, in: undefined, out: undefined };
+		} else cases[id] = point;
+	}
+	if (importedBytes > zipSizeLimit) reject("草稿中 ZIP 导入的测试数据总量超过 10 MiB");
+	if (Buffer.byteLength(JSON.stringify({ ...d, cases })) > 8 * 1024 ** 2) reject("草稿超过 8 MiB");
 }

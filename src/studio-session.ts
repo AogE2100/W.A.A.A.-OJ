@@ -89,7 +89,13 @@ export function useStudioSession(
 			data.delete("action");
 			data.delete("token");
 		} else data.set("token", csrf.value);
-		const res = await fetch(url, { method: "POST", headers, body: data });
+		let body: FormData | URLSearchParams = data;
+		if (data.get("action") === "tool_test") {
+			// Multipart text fields convert textarea newlines to CRLF. Keep the exact test input.
+			body = new URLSearchParams();
+			for (const [key, value] of data) if (typeof value === "string") body.append(key, value);
+		}
+		const res = await fetch(url, { method: "POST", headers, body });
 		if (!res.ok) {
 			const message = await res.text();
 			if (staging && [400, 409, 413, 422].includes(res.status)) throw new RejectedEdit(message);

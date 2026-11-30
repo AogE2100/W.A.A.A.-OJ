@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ToolTestEditor from "../components/ToolTestEditor.vue";
 import AppSelect from "../components/AppSelect.vue";
 import { useRoute } from "vue-router";
 import { useStudioSession } from "../studio-session.ts";
@@ -521,34 +522,13 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 				</Form>
 				<details>
 					<summary>校验器与 checker 的独立测试</summary>
-					<Form
-						v-if="canEdit"
-						:key="'tool_test-' + (formKeys.tool_test ?? 0)"
-						action-name="tool_test"
+					<ToolTestEditor
+						:policy="policy"
+						:tests="d.toolTests ?? {}"
+						:can-edit="canEdit"
 						:revision="p.rev"
-					>
-						<label>测试编号<input required name="key" /></label>
-						<AppSelect label="程序" name="tool" :options="['checker', 'validator']" />
-						<label>输入<textarea name="input"></textarea></label>
-						<label>选手输出<textarea name="output"></textarea></label>
-						<label>标准答案<textarea name="answer"></textarea></label>
-						<AppSelect
-							label="预期结果"
-							name="expected"
-							:options="['AC', 'WA', 'PE', 'FAIL', 'POINTS', 'VALID', 'INVALID']"
-						/>
-						<label>预期原始分<input type="number" step="any" name="points" /></label>
-						<button>加入工具测试</button>
-					</Form>
-					<Form
-						v-for="(test, id) in d.toolTests"
-						:key="id"
-						action-name="delete_tool_test"
-						:revision="p.rev"
-					>
-						{{ id }} · {{ test.tool }} · {{ test.expected }}
-						<button v-if="canEdit" name="key" :value="id">删除测试</button>
-					</Form>
+						:editor-key="formKeys.tool_test ?? 0"
+					/>
 				</details>
 			</section>
 			<section v-show="active === 'programs'" class="sheet">
@@ -695,8 +675,8 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 								>测试点 ZIP<input required type="file" accept=".zip" name="archive"
 							/></label>
 							<p class="muted">
-								将 1.in、1.out 等文件放在同一目录，.out 可省略。最多 128
-								个文件，单文件解压后限 256 KiB，总计限 4 MiB。
+								将 1.in、1.out 等文件放在同一目录，.out 可省略。压缩包限 10 MiB，最多 128
+								个文件，单文件解压后限 2 MiB，同一草稿的 ZIP 数据合计限 10 MiB。
 							</p>
 							<label><input type="checkbox" name="replace" /> 允许替换同编号的已有测试点</label>
 							<button>导入 ZIP</button>

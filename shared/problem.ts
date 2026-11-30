@@ -109,6 +109,7 @@ export interface Draft {
 		string,
 		{
 			tool: "validator" | "checker";
+			group?: string;
 			input: string;
 			output: string;
 			answer: string;

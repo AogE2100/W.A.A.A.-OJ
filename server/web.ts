@@ -36,7 +36,7 @@ import {
 	tx,
 	verifiedVersion,
 } from "./store.ts";
-import { archive, bounded, decode, edit, key, namedSources, pointNumber } from "./data.ts";
+import { archive, bounded, decode, edit, key, namedSources, pointNumber, zipSizeLimit } from "./data.ts";
 
 import { loginRequiredPath } from "../shared/account.ts";
 import { stagedDraft, stageEdit, commitDraft } from "./studio.ts";
@@ -49,14 +49,15 @@ app.use(express.static(dist, { index: false, redirect: false, dotfiles: "deny" }
 const routes = express.Router();
 app.use(cookieSession({ name: "oj", keys: [secret], sameSite: "lax", httpOnly: true, maxAge: 7 * 86400000 }));
 app.use(express.urlencoded({ extended: false, limit: "2mb", parameterLimit: 64 }));
-const multipart = multer({
-	defParamCharset: "utf8",
-	storage: multer.memoryStorage(),
-	limits: { files: 2, fileSize: 4 * 1024 ** 2, fieldSize: 256 * 1024, parts: 64 },
-});
-const smallMultipart = multipart.fields(
-	["archive", "attachment", "cpp"].map((name) => ({ name, maxCount: 1 })),
-);
+function studioFields(fileSize: number) {
+	return multer({
+		defParamCharset: "utf8",
+		storage: multer.memoryStorage(),
+		limits: { files: 2, fileSize, fieldSize: 256 * 1024, parts: 64 },
+	}).fields(["archive", "attachment", "cpp"].map((name) => ({ name, maxCount: 1 })));
+}
+const smallMultipart = studioFields(4 * 1024 ** 2);
+const studioMultipart = studioFields(zipSizeLimit + 1);
 const avatarMultipart = multer({
 	storage: multer.memoryStorage(),
 	limits: { files: 1, fileSize: 4 * 1024 ** 2, fields: 1, fieldSize: 256, parts: 3 },
@@ -73,6 +74,7 @@ const codeMultipart = multer({
 const streamsPoint = (req: Request) =>
 	/^\/(?:api\/)?(?:studio\/\d+\/points|p\/\d+\/answers\/\d+)\/?$/.test(req.path);
 app.use((req, res, next) => {
+	if (/^\/(?:api\/)?studio\/\d+\/?$/.test(req.path)) return studioMultipart(req, res, next);
 	if (/^\/(?:api\/)?options\/avatar\/?$/.test(req.path)) return avatarMultipart(req, res, next);
 	return streamsPoint(req)
 		? next()
@@ -634,6 +636,8 @@ routes.get("/studio/:pid/points/:id/:part", async (req, res) => {
 	if (preview) return res.json({ text: bytes.toString("utf8", 0, limit), truncated: bytes.length > limit });
 	res.attachment(filename).send(bytes);
 });
+const pointFileLimit = 10 * 1024 ** 2;
+const pointFileSizeError = "单点上传每个文件最多 10 MiB";
 const pointFiles = multer({
 	storage: multer.diskStorage({
 		destination(req, _file, done) {
@@ -649,7 +653,7 @@ const pointFiles = multer({
 			done(null, randomBytes(16).toString("hex"));
 		},
 	}),
-	limits: { files: 2, fileSize: 8 * 1024 ** 3 + 1, fieldSize: 1024, fields: 4, parts: 7 },
+	limits: { files: 2, fileSize: pointFileLimit + 1, fieldSize: 1024, fields: 4, parts: 7 },
 }).fields([
 	{ name: "input_file", maxCount: 1 },
 	{ name: "output_file", maxCount: 1 },
@@ -660,7 +664,14 @@ routes.post(
 		editableProblem(Number(req.params.pid), res);
 		next();
 	},
-	pointFiles,
+	(req, res, next) =>
+		pointFiles(req, res, (err) =>
+			next(
+				err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE"
+					? new ProblemError(413, pointFileSizeError)
+					: err,
+			),
+		),
 	(req, res) => {
 		const pid = Number(req.params.pid);
 		const uploads = req.files as Record<string, Express.Multer.File[]>;
@@ -682,7 +693,8 @@ routes.post(
 				if (id in d.cases && req.body.replace !== "on") reject("同编号测试点需要明确替换", 409);
 				const input = uploads.input_file?.[0] ?? reject("请选择输入文件");
 				const output = uploads.output_file?.[0];
-				if ([input, output].some((f) => f && f.size > 8 * 1024 ** 3)) reject("单个文件超过 8 GiB");
+				if (input.size > pointFileLimit || (output && output.size > pointFileLimit))
+					reject(pointFileSizeError, 413);
 				d.cases[id] = {
 					source: req.body.source === "manual" ? "manual" : "upload",
 					inFile: pid + "/" + input.filename,

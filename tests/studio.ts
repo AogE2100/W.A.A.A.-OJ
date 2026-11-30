@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { strToU8, zipSync } from "fflate";
+import { strToU8, zipSync, type Zippable } from "fflate";
 import { chromium } from "playwright";
 import type { Draft } from "../shared/problem.ts";
 
@@ -234,6 +234,10 @@ try {
 	await page.getByLabel("公共样例输出").fill("four");
 	await page.getByRole("button", { name: "保存样例", exact: true }).click();
 	await section("检查器");
+	await page.getByText("校验器与 checker 的独立测试", { exact: true }).click();
+	const toolTest = page.locator('form:has(input[value="tool_test"])');
+	await toolTest.getByLabel("用例编号").fill("two-lines");
+	await toolTest.getByLabel("输入", { exact: true }).fill("1\n2\n");
 	const checkerSelect = page.getByRole("combobox", { name: "答案检查方式" });
 	await checkerSelect.click();
 	await page.getByRole("option", { name: "自定义 C++ checker" }).click();
@@ -297,6 +301,7 @@ try {
 	assert.equal(saved.en.background, "School sports day");
 	assert.equal(saved.passes, 3);
 	assert.equal(saved.checker?.kind, "yesno");
+	assert.equal(saved.toolTests?.["two-lines"]?.input, "1\n2\n");
 	assert.equal(saved.programs.main.code, "int main(){}");
 	assert.deepEqual(
 		saved.samples?.map((s) => s.output),
@@ -746,12 +751,42 @@ try {
 	assert.equal(solutions.wrong.code, '#include <cstdio>\nint main(){std::puts("1");}');
 	assert.equal(solutions["wrong-2"].role, "WA");
 	assert.equal(solutions["wrong-2"].code, '#include <cstdio>\nint main(){std::puts("2");}');
+	const pointPath = "/studio/" + (await createDraft());
+	const pointLimit = 10 * 1024 ** 2;
+	const sendPoint = (input: Buffer, output: Buffer) =>
+		page.request.post(base + "/api" + pointPath + "/points", {
+			headers: { "X-CSRF-Token": token },
+			multipart: {
+				rev: "1",
+				key: "1",
+				input_file: { name: "1.in", mimeType: "text/plain", buffer: input },
+				output_file: { name: "1.out", mimeType: "text/plain", buffer: output },
+			},
+		});
+	const overLimit = Buffer.alloc(pointLimit + 1);
+	assert.equal((await sendPoint(overLimit, Buffer.from("1"))).status(), 413);
+	assert.equal((await sendPoint(Buffer.from("1"), overLimit)).status(), 413);
+	const input = Buffer.alloc(pointLimit, 65);
+	const output = Buffer.alloc(pointLimit, 66);
+	const accepted = await sendPoint(input, output);
+	assert.equal(accepted.status(), 200);
+	const { stage } = await accepted.json();
+	for (const [part, expected] of [
+		["in", input],
+		["out", output],
+	] as const) {
+		const download = await page.request.get(
+			base + "/api" + pointPath + "/points/1/" + part + "?rev=1&stage=" + stage,
+		);
+		assert.equal(download.status(), 200);
+		assert.ok((await download.body()).equals(expected));
+	}
 	const zipDraft = "/studio/" + (await createDraft());
 	await page.goto(base + zipDraft + "#cases");
 	await page.getByRole("group", { name: "添加方式" }).getByRole("button", { name: "导入 ZIP" }).click();
 	const zipForm = page.locator('form:has([name="archive"])');
 	const importZip = () => zipForm.getByRole("button", { name: "导入 ZIP" }).click();
-	const selectZip = (entries: Record<string, Uint8Array>) =>
+	const selectZip = (entries: Zippable) =>
 		zipForm.getByLabel("测试点 ZIP").setInputFiles({
 			name: "cases.zip",
 			mimeType: "application/zip",
@@ -781,9 +816,29 @@ try {
 	await zipForm.getByLabel("允许替换同编号的已有测试点").check();
 	await importZip();
 	await pointRow("2").waitFor();
-	await selectZip({ "3.in": new Uint8Array(256 * 1024 + 1) });
+	const fullFile = new Uint8Array(2 * 1024 ** 2).fill(65);
+	// Store three entries without compression to exercise uploads above the old transport limit.
+	const fullArchive: Zippable = {
+		"1.in": [fullFile, { level: 0 }],
+		"1.out": [fullFile, { level: 0 }],
+		"2.in": [fullFile, { level: 0 }],
+		"2.out": fullFile,
+		"3.in": fullFile,
+	};
+	await selectZip({ ...fullArchive, "6.in": strToU8("x") });
 	await importZip();
-	await page.getByRole("alert").filter({ hasText: "256 KiB" }).waitFor();
+	await page.getByRole("alert").filter({ hasText: "10 MiB" }).waitFor();
+	assert.equal(await pointRow("3").count(), 0);
+	await zipForm.getByLabel("允许替换同编号的已有测试点").check();
+	await selectZip(fullArchive);
+	await importZip();
+	await pointRow("3").waitFor();
+	await selectZip({ "4.in": strToU8("x") });
+	await importZip();
+	await page.getByRole("alert").filter({ hasText: "10 MiB" }).waitFor();
+	await selectZip({ "6.in": new Uint8Array(fullFile.length + 1) });
+	await importZip();
+	await page.getByRole("alert").filter({ hasText: "2 MiB" }).waitFor();
 	await section("题面");
 	await field("zh_title").fill("保留题面和有效测试点");
 	const repeatedUploads: string[] = [];
@@ -796,9 +851,11 @@ try {
 	const savedZipDraft = (await read(zipDraft)).d;
 	assert.equal(savedZipDraft.zh.title, "保留题面和有效测试点");
 	assert.equal(repeatedUploads.length, 0);
+	const fileText = "A".repeat(fullFile.length);
 	assert.deepEqual(savedZipDraft.cases, {
-		"1": { source: "zip", in: "3 4", out: "12" },
-		"2": { source: "zip", in: "5 6" },
+		"1": { source: "zip", in: fileText, out: fileText },
+		"2": { source: "zip", in: fileText, out: fileText },
+		"3": { source: "zip", in: fileText },
 	});
 	const bilingual = "/studio/" + (await createDraft());
 	await page.goto(base + bilingual + "#statement");

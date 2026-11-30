@@ -231,6 +231,31 @@ int main(int argc, char** argv) {
 	assert.equal(await author.get(polygonTrial + "/markup/1/123456"), example("positive.in"));
 	await author.get(polygonTrial + "/markup/1/1", 404);
 	await player.get(polygonTrial + "/markup/1/123456", "denied");
+	const groupPolicy = (second: string) =>
+		`evaluation: {stop: first-failure, groups: {large: [1], ${second}: [3]}}`;
+	await draft("evaluation", { ...languages, policy: groupPolicy("small") });
+	for (const [group, expected] of [
+		["small", "INVALID"],
+		["large", "VALID"],
+	]) {
+		await draft("tool_test", { key: group + "-17", tool: "validator", group, input: "17\n", expected });
+	}
+	const grouped = await report(author, await draft("verify"));
+	assert.deepEqual(
+		grouped.rows
+			?.filter((row) => row.toolTest)
+			.map((row) => [row.group, row.actual])
+			.sort(),
+		[
+			["large", "VALID"],
+			["small", "INVALID"],
+		],
+	);
+	await draft("evaluation", { ...languages, policy: groupPolicy("tiny") });
+	const stale = await report(author, await draft("verify"));
+	assert.equal(stale.passed, false);
+	assert(stale.rows?.some((row) => row.point === "small-17" && row.actual === "配置错误"));
+	for (const key of ["small-17", "large-17"]) await draft("delete_tool_test", { key });
 	await draft("program", { role: "validator", key: "validator" }, { cpp: "validator.cpp" });
 	await draft("evaluation", { ...languages, policy: original.policy! });
 	console.log("PASS 同一输入按 YAML 子任务约束校验、原版 testlib 覆盖概览与 Markup 下载权限");

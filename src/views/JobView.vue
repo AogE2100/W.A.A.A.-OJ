@@ -35,13 +35,20 @@ defineProps<Pages["job"]>();
 			<li v-for="(row, index) in r.rows" :key="index">
 				<div class="result-line">
 					<strong>{{ row.program }}</strong>
-					<span v-if="row.point !== '—'">{{
+					<span v-if="row.toolTest">用例 {{ row.point }}</span>
+					<span v-else-if="row.point !== '—'">{{
 						/^\d+$/.test(row.point) ? "测试点 " + row.point : row.point
+					}}</span>
+					<span v-if="row.toolTest && row.program === 'validator'">{{
+						row.group ? "分组 " + row.group : "无分组"
 					}}</span>
 					<span>预期 {{ row.expected }}</span>
 					<span>实际 <b>{{ row.actual }}</b></span>
+					<strong v-if="row.toolTest" :class="row.expected === row.actual ? 'good' : 'bad'">{{
+						row.expected === row.actual ? "符合预期" : "与预期不符"
+					}}</strong>
 				</div>
-				<p v-if="row.detail" class="diagnostic">{{ row.detail }}</p>
+				<p v-if="row.detail?.trimEnd()" class="diagnostic">{{ row.detail.trimEnd() }}</p>
 			</li>
 		</ul> </template
 	><template v-else
@@ -90,6 +97,12 @@ defineProps<Pages["job"]>();
 	display: flex;
 	flex-wrap: wrap;
 	gap: 4px 18px;
+}
+.result-line > :is(.good, .bad) {
+	align-self: center;
+	line-height: 1.35;
+	padding-block: 0.25em 0;
+	padding-inline: 8px;
 }
 .diagnostic {
 	margin-block-start: 4px;

@@ -45,7 +45,15 @@ type Result = {
 	output?: string;
 	truncated?: boolean;
 	run?: { cpuSeconds: number; memoryKiB: number };
-	rows?: { program: string; point: string; expected: string; actual: string; detail: string }[];
+	rows?: {
+		program: string;
+		point: string;
+		expected: string;
+		actual: string;
+		detail: string;
+		toolTest?: boolean;
+		group?: string;
+	}[];
 };
 export type Pages = {
 	announcement: { id: number; title: string; body: string; published: number };

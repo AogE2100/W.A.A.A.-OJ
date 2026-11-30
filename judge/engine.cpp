@@ -710,6 +710,11 @@ fs::path checker_source(const Json& draft, const fs::path& root, const fs::path&
 	return root / "checker.cpp";
 }
 
+std::vector<std::string> validator_arguments(const std::string& group) {
+	if (group.empty()) return {};
+	return {"--group", group};
+}
+
 Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, bool trial) {
 	const auto store = root.parent_path().parent_path() / "points";
 	Json rows = Json::array();
@@ -822,18 +827,28 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, boo
 	Limits limits{draft.at("time"), 2 * draft.at("time").get<double>() + 1, draft.at("memory"), 8192,
 				  64};
 	size_t test_number = 0;
+	bool tools_passed = true;
 	const auto tests = trial ? Json::object() : draft.value("toolTests", Json::object());
 	for (const auto& [id, t] : tests.items()) {
 		auto dir = root / ("tool-test-" + std::to_string(++test_number));
 		fs::create_directory(dir);
 		write_file(dir / "input", t.at("input"));
 		auto tool = t.at("tool").get<std::string>(), expected = t.at("expected").get<std::string>();
+		const auto group = t.value("group", "");
 		std::string actual, detail;
 		if (tool == "validator") {
-			auto r = run_program(bins.at("validator"), dir / "input", dir / "run", limits);
-			actual = r.status == "OK" ? "VALID" :
-				(r.status == "RE" && !r.signal && r.exit_code != 70) ? "INVALID" : r.status;
-			if (r.status != "OK") detail = read_file(dir / "run/stderr", 2048);
+			const bool known = group.empty() || std::any_of(policy.case_groups.begin(), policy.case_groups.end(),
+				[&](const auto& entry) { return entry.second == group; });
+			if (!known) {
+				actual = "配置错误";
+				detail = "用例引用的分组 " + group + " 已不存在，请更新用例或评测 YAML。";
+			} else {
+				auto r = run_program(bins.at("validator"), dir / "input", dir / "run", limits,
+					validator_arguments(group), {}, group);
+				actual = r.status == "OK" ? "VALID" :
+					(r.status == "RE" && !r.signal && r.exit_code != 70) ? "INVALID" : r.status;
+				if (r.status != "OK") detail = read_file(dir / "run/stderr", 2048);
+			}
 		} else {
 			write_file(dir / "answer", t.at("answer"));
 			write_file(dir / "output", t.at("output"));
@@ -846,9 +861,11 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, boo
 				actual = "POINTS " + std::to_string(r["points"].get<double>());
 		}
 		row(tool, id, expected, actual, detail);
-		if (expected != actual)
-			return report(false);
+		rows.back()["toolTest"] = true;
+		if (!group.empty()) rows.back()["group"] = group;
+		if (expected != actual) tools_passed = false;
 	}
+	if (!tools_passed) return report(false);
 	std::vector<std::pair<std::string, fs::path>> points;
 	size_t point_number = 0;
 	uintmax_t bytes = 0, generated_bytes = 0;
@@ -884,8 +901,7 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, boo
 		materialize(point, "in", dir / "input", store);
 		const auto& validator = bins.at("validator");
 		const auto group = policy.group_for(key);
-		std::vector<std::string> validator_args;
-		if (!group.empty()) validator_args = {"--group", group};
+		const auto validator_args = validator_arguments(group);
 		bool upstream_reports = false;
 		auto valid = run_program(validator, dir / "input", dir / "validate", limits, validator_args,
 			[&](const fs::path& work) {
