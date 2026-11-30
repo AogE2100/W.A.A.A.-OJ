@@ -76,6 +76,29 @@ class JudgeTests(unittest.TestCase):
 		self.assertGreaterEqual(report["cases"][0]["run"]["cpuSeconds"], 0)
 		self.assertGreaterEqual(report["cases"][0]["run"]["memoryKiB"], 0)
 
+	def test_case_groups_and_visibility_flag(self):
+		request = {
+			"mode": "batch", "language": "c", "time": 1, "memory": 64,
+			"source": self.write("g.c", '#include <stdio.h>\nint main(){int x;scanf("%d",&x);printf("%d",x);}'),
+			"checker": str(TESTLIB / "checkers/lcmp.cpp"), "testlib": str(TESTLIB / "testlib.h"),
+			"cases": {k: {"input": self.write("g" + k + ".in", k), "answer": self.write("g" + k + ".ans", k)}
+				for k in ["1", "2"]},
+			"policy": self.write("policy.yaml",
+				"evaluation:\n    stop: never\n    groups:\n        small: [1]\n        large: [2]\n"
+				"feedback:\n    showCases: false")
+		}
+		report = self.execute(request)
+		self.assertEqual(report["verdict"], "AC", report)
+		self.assertFalse(report["showCases"])
+		self.assertEqual([(p["id"], p["group"]) for p in report["cases"]],
+			[("1", "small"), ("2", "large")])
+		(self.work / "results").rename(self.work / "hidden")
+		request["policy"] = self.write("policy.yaml",
+			"evaluation:\n    stop: never\n    groups:\n        small: [1]\n        large: [2]\n")
+		report = self.execute(request)
+		self.assertTrue(report["showCases"])
+		self.assertEqual([p["group"] for p in report["cases"]], ["small", "large"])
+
 	def test_timeout_feedback_uses_case_id(self):
 		request = {
 			"mode": "batch", "language": "c", "time": 0.2, "memory": 64,

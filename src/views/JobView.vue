@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { verdictClass, verdictLabel } from "../verdict.ts";
 import ValidatorReport from "../components/ValidatorReport.vue";
+import ResultCases from "../components/ResultCases.vue";
 import Form from "../components/ActionForm.vue";
 import type { Pages } from "../types/page.ts";
 defineProps<Pages["job"]>();
@@ -65,6 +66,7 @@ defineProps<Pages["job"]>();
 			</p>
 		</template>
 		<p v-if="r.run">CPU {{ Math.round(r.run.cpuSeconds * 1000) }} ms · 内存 {{ r.run.memoryKiB }} KiB</p>
+		<ResultCases v-if="r.cases?.length" :cases="r.cases" :groups="r.groups" />
 		<pre v-if="r.detail">{{ r.detail }}</pre>
 	</template>
 	<Form inline-feedback v-if="j.canRejudge" :target="'/jobs/' + j.id + '/rejudge'"

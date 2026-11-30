@@ -20,6 +20,7 @@ struct Policy {
 	bool stop_on_failure = true;
 	bool show_failed_case = false;
 	bool show_performance = false;
+	bool show_cases = true;
 	double raw_maximum = 1;
 	std::vector<Group> groups;
 	std::map<std::string, std::string> case_groups;

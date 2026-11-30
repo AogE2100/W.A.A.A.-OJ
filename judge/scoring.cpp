@@ -79,8 +79,9 @@ Policy Policy::load(const std::filesystem::path& file, const Json& cases) {
 		}
 	}
 	if (auto feedback = root["feedback"]) {
-		keys(feedback, {"showFailedCase", "showPerformance"});
+		keys(feedback, {"showFailedCase", "showPerformance", "showCases"});
 		if (auto show = feedback["showPerformance"]) policy.show_performance = show.as<bool>();
+		if (auto show = feedback["showCases"]) policy.show_cases = show.as<bool>();
 		if (auto show = feedback["showFailedCase"])
 			policy.show_failed_case = show.as<bool>();
 	}

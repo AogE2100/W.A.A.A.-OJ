@@ -1081,6 +1081,46 @@ function performanceSummary(
 	return summary;
 }
 type Metrics = { cpuSeconds: number; memoryKiB: number };
+type ReportedCase = {
+	id: string;
+	verdict: string;
+	group?: string;
+	points?: number;
+	cpuSeconds?: number;
+	wallSeconds?: number;
+	memoryKiB?: number;
+};
+// Only the published feedback fields leave the server: no checker output, messages or inputs.
+function reportedCases(raw: { cases?: unknown; showCases?: unknown }, metrics: boolean) {
+	if (raw.showCases === false || !Array.isArray(raw.cases)) return undefined;
+	const cases: ReportedCase[] = [];
+	for (const value of raw.cases) {
+		if (!value || typeof value !== "object") continue;
+		const row = value as Record<string, unknown>;
+		const id = typeof row.id === "string" || typeof row.id === "number" ? String(row.id) : "";
+		const verdict = typeof row.verdict === "string" ? row.verdict : "";
+		if (!id || !verdict) continue;
+		const run = row.run as
+			| { cpuSeconds?: unknown; wallSeconds?: unknown; memoryKiB?: unknown }
+			| undefined;
+		const checker = row.checker as { points?: unknown } | undefined;
+		const points = Number(checker?.points);
+		cases.push({
+			id,
+			verdict,
+			...(typeof row.group === "string" && row.group ? { group: row.group } : {}),
+			...(Number.isFinite(points) ? { points } : {}),
+			...(metrics && run
+				? {
+						cpuSeconds: Number(run.cpuSeconds ?? 0),
+						wallSeconds: Number(run.wallSeconds ?? 0),
+						memoryKiB: Number(run.memoryKiB ?? 0),
+					}
+				: {}),
+		});
+	}
+	return cases.length ? cases : undefined;
+}
 routes.get("/jobs/:jid", (req, res) => {
 	const uid = logged(res);
 	const j =
@@ -1103,14 +1143,23 @@ routes.get("/jobs/:jid", (req, res) => {
 	const raw = JSON.parse(String(result ?? "{}"));
 	delete raw.markupAttempt;
 	const judgement = one("SELECT id FROM judgements WHERE submission_id=? AND current=1", j.id);
+	const metricsVisible = !participation || raw.showPerformance === true;
+	const cases = ["verify", "trial"].includes(String(j.kind))
+		? undefined
+		: reportedCases(raw, metricsVisible);
 	const r =
 		j.kind === "verify" || j.kind === "trial"
 			? raw
 			: {
 					...(j.kind === "submit" &&
-						(!participation || raw.showPerformance === true) && {
+						metricsVisible && {
 							run: performanceSummary(raw.cases),
 						}),
+					...(cases && {
+						cases,
+						caseMetrics: metricsVisible,
+						...(raw.scoring?.groups && { groups: raw.scoring.groups }),
+					}),
 					verdict: raw.verdict,
 					failedCase: raw.failedCase,
 					detail: raw.detail,
