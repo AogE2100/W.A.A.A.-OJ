@@ -25,6 +25,7 @@ type Job = {
 	state: string;
 	version: number;
 	kind: string;
+	caseCount?: number;
 };
 export type ValidatorInsights = {
 	reported: number;

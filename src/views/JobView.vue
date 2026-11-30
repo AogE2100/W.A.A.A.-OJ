@@ -1,19 +1,42 @@
 <script setup lang="ts">
+import { onMounted, onUnmounted } from "vue";
 import { verdictClass, verdictLabel } from "../verdict.ts";
 import ValidatorReport from "../components/ValidatorReport.vue";
 import ResultCases from "../components/ResultCases.vue";
 import Form from "../components/ActionForm.vue";
 import type { Pages } from "../types/page.ts";
-defineProps<Pages["job"]>();
+const props = defineProps<Pages["job"]>();
+// Reload once the worker finishes so the spinning placeholders become the real grid.
+let poll: ReturnType<typeof setInterval> | undefined;
+onMounted(() => {
+	if (props.j.state === "done") return;
+	poll = setInterval(async () => {
+		try {
+			const response = await fetch("/api/jobs/" + props.j.id);
+			if (!response.ok) return;
+			const payload = (await response.json()) as { data: { j: { state: string } } };
+			if (payload.data.j.state === "done") {
+				clearInterval(poll);
+				location.reload();
+			}
+		} catch {
+			// Keep polling through transient network errors.
+		}
+	}, 2000);
+});
+onUnmounted(() => clearInterval(poll));
 </script>
 <template>
 	<p class="meta">{{ j.number ? "P" + j.number : "未发布草稿" }}</p>
 	<h1 class="section-bar">
 		{{ j.kind === "trial" ? "测试报告" : j.kind === "verify" ? "验题报告" : "提交结果" }} #{{ j.id }}
 	</h1>
-	<p v-if="j.state !== 'done'" role="status">
-		{{ j.state === "queued" ? "排队中，等待 worker" : "评测中" }}
-	</p>
+	<template v-if="j.state !== 'done'">
+		<p role="status">
+			{{ j.state === "queued" ? "排队中，等待 worker" : "评测中" }}
+		</p>
+		<ResultCases v-if="j.caseCount" pending :count="j.caseCount" :state="j.state" />
+	</template>
 	<template v-else-if="j.kind === 'verify' || j.kind === 'trial'"
 		><h2 class="result" :class="r.verdict ? verdictClass(r.verdict) : r.passed ? 'good' : 'bad'">
 			{{

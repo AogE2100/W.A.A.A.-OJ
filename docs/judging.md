@@ -27,7 +27,7 @@ feedback:
     showCases: true
 ```
 
-`feedback.showCases` 控制提交结果页是否逐点显示测试点方块，默认开启；设为 `false` 时只保留整题判定。方块直接写出该点判定与运行指标（指标仍受 `showPerformance` 控制），计分题按 `scoring.groups` 的子任务分组显示。比赛进行中的提交不显示方块，赛后恢复显示。方块颜色会暴露失败点，若要保持隐藏，请同时保持 `showFailedCase: false`。
+`feedback.showCases` 控制提交结果页是否逐点显示测试点方块，默认开启；设为 `false` 时只保留整题判定。方块直接写出该点判定与运行指标（指标仍受 `showPerformance` 控制），计分题按 `scoring.groups` 的子任务分组显示。评测进行中先按题目测试点数量显示转圈方块，完成后页面自动刷新。比赛进行中的提交不显示方块，赛后恢复显示。方块颜色会暴露失败点，若要保持隐藏，请同时保持 `showFailedCase: false`。
 
 可选的 `evaluation.testset` 给这一版数据命名，例如 `testset: finals`。名称为 1–128 字节且不能包含控制字符。生成器、输入校验器、checker 和交互器可通过 `csitest::testset()` 读取；未指定时该接口返回 `tests`。其他语言可读取环境变量 `CATSILICIDE_TESTSET`。使用随包提供的上游 testlib 时，显式配置的名称也可通过 `validator.testset()`、`checker.testset()` 或 `getTestset()` 读取。单点测试和工具专项测试使用当前草稿的配置。正式评测使用提交绑定的版本，选手程序没有这个环境变量。
 

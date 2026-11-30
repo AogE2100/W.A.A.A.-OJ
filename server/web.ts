@@ -1148,6 +1148,23 @@ routes.get("/jobs/:jid", (req, res) => {
 		? one("SELECT ends_at FROM contest_settings WHERE contest=?", participation.contest)?.ends_at
 		: undefined;
 	const inRunningContest = typeof contestEnd === "number" && Date.now() / 1000 < Number(contestEnd);
+	// Pending submissions can still show how many test points the bound version has.
+	const pendingCases =
+		!inRunningContest &&
+		j.state !== "done" &&
+		j.version &&
+		["submit", "selftest"].includes(String(j.kind))
+			? (() => {
+					const version = one("SELECT data FROM versions WHERE id=?", j.version);
+					if (!version) return undefined;
+					try {
+						const cases = JSON.parse(String(version.data))?.cases;
+						return cases && typeof cases === "object" ? Object.keys(cases).length : undefined;
+					} catch {
+						return undefined;
+					}
+				})()
+			: undefined;
 	const metricsVisible = !participation || raw.showPerformance === true;
 	const cases =
 		inRunningContest || ["verify", "trial"].includes(String(j.kind))
@@ -1187,6 +1204,7 @@ routes.get("/jobs/:jid", (req, res) => {
 			number: owner?.number,
 			contest: participation?.contest,
 			judgement: judgement?.id,
+			caseCount: pendingCases,
 			canRejudge: !!(j.kind === "submit" && j.state === "done" && j.version && maintain),
 		},
 		r,
