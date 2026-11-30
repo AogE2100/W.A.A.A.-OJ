@@ -1231,6 +1231,12 @@ function jobForViewer(req: Request, res: Response) {
 type JobWatcher = (state: string) => void;
 const jobWatchers = new Map<number, Set<JobWatcher>>();
 let jobWatcherTimer: ReturnType<typeof setInterval> | undefined;
+// Long-lived streams are capped so one client cannot pin sockets or the watcher forever.
+const MAX_JOB_STREAMS = 500;
+const MAX_STREAMS_PER_USER = 8;
+const STREAM_LIFETIME = 10 * 60 * 1000;
+let jobStreams = 0;
+const userStreams = new Map<number, number>();
 // One shared query per tick serves every open page, however many pages are waiting.
 function watchJob(id: number, watcher: JobWatcher) {
 	const listeners = jobWatchers.get(id) ?? new Set<JobWatcher>();
@@ -1266,6 +1272,11 @@ routes.get("/jobs/:jid/state", (req, res) => {
 // Push state changes over one stream so the page reloads the moment the worker is done.
 routes.get("/jobs/:jid/events", (req, res) => {
 	const j = jobForViewer(req, res);
+	const uid = Number(res.locals.g.user.id);
+	if (jobStreams >= MAX_JOB_STREAMS || (userStreams.get(uid) ?? 0) >= MAX_STREAMS_PER_USER) {
+		res.status(503).end();
+		return;
+	}
 	res.set({
 		"Content-Type": "text/event-stream",
 		"Cache-Control": "no-store, no-transform",
@@ -1273,29 +1284,73 @@ routes.get("/jobs/:jid/events", (req, res) => {
 		"X-Accel-Buffering": "no",
 	});
 	res.flushHeaders();
-	res.write(`event: state\ndata: ${JSON.stringify({ state: String(j.state) })}\n\n`);
-	if (j.state === "done" || jobWatchers.size >= 200) {
-		res.end();
-		return;
-	}
-	let last = String(j.state);
+	let closed = false;
 	let detach = () => {};
-	const heartbeat = setInterval(() => res.write(": keep-alive\n\n"), 20000);
-	(heartbeat as { unref?: () => void }).unref?.();
+	let heartbeat: ReturnType<typeof setInterval> | undefined;
+	let lifetime: ReturnType<typeof setTimeout> | undefined;
 	const cleanup = () => {
+		if (closed) return;
+		closed = true;
 		clearInterval(heartbeat);
+		clearTimeout(lifetime);
 		detach();
+		jobStreams--;
+		const left = (userStreams.get(uid) ?? 1) - 1;
+		if (left > 0) userStreams.set(uid, left);
+		else userStreams.delete(uid);
 	};
+	const send = (state: string) => {
+		if (closed || res.writableEnded || res.destroyed) return;
+		try {
+			res.write(`event: state\ndata: ${JSON.stringify({ state })}\n\n`);
+		} catch {
+			cleanup();
+		}
+	};
+	jobStreams++;
+	userStreams.set(uid, (userStreams.get(uid) ?? 0) + 1);
+	res.on("close", cleanup);
+	res.on("error", cleanup);
+	req.on("close", cleanup);
+	let last = String(j.state);
 	detach = watchJob(Number(j.id), (state) => {
 		if (state === last) return;
 		last = state;
-		res.write(`event: state\ndata: ${JSON.stringify({ state })}\n\n`);
+		send(state);
 		if (state === "done") {
 			cleanup();
 			res.end();
 		}
 	});
-	req.on("close", cleanup);
+	if (closed) {
+		detach();
+		detach = () => {};
+		return;
+	}
+	send(last);
+	if (closed) return;
+	if (last === "done") {
+		cleanup();
+		res.end();
+		return;
+	}
+	heartbeat = setInterval(() => {
+		if (res.writableEnded || res.destroyed) {
+			cleanup();
+			return;
+		}
+		try {
+			res.write(": keep-alive\n\n");
+		} catch {
+			cleanup();
+		}
+	}, 20000);
+	(heartbeat as { unref?: () => void }).unref?.();
+	lifetime = setTimeout(() => {
+		cleanup();
+		res.end();
+	}, STREAM_LIFETIME);
+	(lifetime as { unref?: () => void }).unref?.();
 });
 routes.get("/jobs/:jid/output", (req, res) => {
 	const uid = logged(res);
