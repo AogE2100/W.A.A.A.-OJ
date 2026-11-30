@@ -3,3 +3,4 @@ evaluation:
 feedback:
     showFailedCase: false
     showPerformance: false
+    showCases: true

@@ -495,6 +495,7 @@ Json judge(const Json& request, const fs::path& root) {
 	checker.testset = policy.testset;
 	if (task.interactor) task.interactor->testset = policy.testset;
 	result["showPerformance"] = policy.show_performance;
+	result["showCases"] = policy.show_cases;
 	result["cases"] = Json::array();
 	std::string verdict = "AC";
 	unsigned index = 0;
@@ -507,7 +508,10 @@ Json judge(const Json& request, const fs::path& root) {
 		throw std::invalid_argument("invalid case order");
 	for (const auto& id : order) {
 		const auto& point = cases.at(id);
+		const auto group = policy.group_for(id);
 		Json row = {{"id", id}};
+		if (!group.empty())
+			row["group"] = group;
 		if (stop) {
 			row["verdict"] = "SKIPPED";
 		} else {

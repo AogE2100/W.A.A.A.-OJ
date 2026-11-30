@@ -9,3 +9,4 @@ scoring:
 feedback:
     showFailedCase: false
     showPerformance: true
+    showCases: true
