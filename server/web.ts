@@ -1,5 +1,6 @@
 import { personalRating, settleRatings } from "./rating.ts";
 import { open } from "node:fs/promises";
+import { pipeline } from "node:stream/promises";
 import express, { type Request, type Response, type NextFunction } from "express";
 import multer from "multer";
 import sharp from "sharp";
@@ -155,6 +156,11 @@ function problem(pid: number, res: Response, privateView = false) {
 			u = res.locals.g.user;
 		if (!u.admin && !(u.author && uid === p.owner)) reject("无权维护此题", 403);
 	}
+	return p;
+}
+function editableProblem(pid: number, res: Response) {
+	const p = problem(pid, res, true);
+	if (p.owner !== logged(res)) reject("只有题目创建人可以编辑", 403);
 	return p;
 }
 function file(req: Request, name: string) {
@@ -536,8 +542,9 @@ routes.get("/studio", (_req, res) => {
 	const uid = authorId(res);
 	page(res, "author", {
 		problems: all(
-			`SELECT id,number,rev, modified_at AS modifiedAt, coalesce(nullif(json_extract(draft, '$.' || json_extract(draft,'$.default') || '.title'), ''), nullif(json_extract(draft,'$.zh.title'), ''), nullif(json_extract(draft,'$.en.title'), ''), '未命名题目') AS title
+			`SELECT id,number,rev,owner=? AS canEdit, modified_at AS modifiedAt, coalesce(nullif(json_extract(draft, '$.' || json_extract(draft,'$.default') || '.title'), ''), nullif(json_extract(draft,'$.zh.title'), ''), nullif(json_extract(draft,'$.en.title'), ''), '未命名题目') AS title
 			FROM problems WHERE deleted=0 AND (owner=? OR ?) ORDER BY id DESC`,
+			uid,
 			uid,
 			res.locals.g.user.admin,
 		),
@@ -566,6 +573,7 @@ routes.post("/studio/:pid/delete", (req, res) => {
 routes.get("/studio/:pid", (req, res) => {
 	const p = problem(Number(req.params.pid), res, true);
 	page(res, "studio", {
+		canEdit: p.owner === logged(res),
 		p: {
 			id: p.id,
 			number: p.number,
@@ -649,7 +657,7 @@ const pointFiles = multer({
 routes.post(
 	"/studio/:pid/points",
 	(req, res, next) => {
-		problem(Number(req.params.pid), res, true);
+		editableProblem(Number(req.params.pid), res);
 		next();
 	},
 	pointFiles,
@@ -659,7 +667,7 @@ routes.post(
 		try {
 			const pending = tx(() => {
 				res.locals.g.user = one("SELECT id,author,admin FROM users WHERE id=?", logged(res));
-				const problemRow = problem(pid, res, true);
+				const problemRow = editableProblem(pid, res);
 				if (String(problemRow.rev) !== req.body.rev)
 					reject("草稿已在另一个窗口更新，本页修改仍保留", 409);
 				const id = pointNumber(req.body.key);
@@ -708,13 +716,13 @@ routes.post(
 routes.post(["/studio/:pid", "/studio/:pid/program"], async (req, res) => {
 	const pid = Number(req.params.pid),
 		f = req.body;
-	problem(pid, res, true);
+	editableProblem(pid, res);
 	if (req.path.replace(/\/$/, "").endsWith("/program") && f.action !== "program") reject("操作无效");
 	const zip = f.action === "zip" ? await archive(file(req, "archive") ?? reject("请选择 ZIP")) : undefined;
 	const dest = tx(() => {
 		// Re-read authorization and revision after asynchronous ZIP decompression.
 		res.locals.g.user = one("SELECT id,author,admin FROM users WHERE id=?", logged(res));
-		const p = problem(pid, res, true);
+		const p = editableProblem(pid, res);
 		const uid = logged(res);
 		const base = { id: pid, rev: Number(p.rev), draft: String(p.draft) };
 		const staging = req.query.edit === "stage";
@@ -1081,6 +1089,7 @@ routes.get("/jobs/:jid", (req, res) => {
 		reject("只能查看自己的提交", 403);
 	const { result, ...job } = j;
 	const raw = JSON.parse(String(result ?? "{}"));
+	delete raw.markupAttempt;
 	const judgement = one("SELECT id FROM judgements WHERE submission_id=? AND current=1", j.id);
 	const r =
 		j.kind === "verify" || j.kind === "trial"
@@ -1125,6 +1134,63 @@ routes.get("/jobs/:jid/output", (req, res) => {
 	if (!j || j.user !== uid) reject("无此自测输出", 404);
 	if (!j.directory || !JSON.parse(String(j.result)).outputFile) reject("无可用输出", 410);
 	res.download(path.join(home, "artifacts", String(j.directory), "run", "stdout"), "stdout.txt");
+});
+routes.get("/jobs/:jid/markup/:point/:group", async (req, res) => {
+	const j =
+		one(
+			"SELECT id,problem,result,state FROM jobs WHERE id=? AND kind IN ('verify','trial')",
+			Number(req.params.jid),
+		) ?? reject("无此报告", 404);
+	problem(Number(j.problem), res, true);
+	if (j.state !== "done") reject("报告尚未完成", 409);
+	const report = JSON.parse(String(j.result));
+	const point = report.insights?.markup.find(
+		(entry: { point: string }) => entry.point === req.params.point,
+	);
+	const group = Number(req.params.group);
+	if (!point || !/^[1-9]\d{0,9}$/.test(req.params.group)) reject("无此测试组", 404);
+	const position = point.ids ? point.ids.indexOf(group) : group - 1;
+	if (position < 0 || position >= point.groups) reject("无此测试组", 404);
+	const material = one(
+		"SELECT directory FROM judge_materials WHERE job=? AND directory=? AND expires>CURRENT_TIMESTAMP",
+		j.id,
+		report.markupAttempt,
+	);
+	if (!material) reject("本次评测材料已过期", 410);
+	const dir = path.join(home, "artifacts", String(material.directory), "case-" + point.slot);
+	try {
+		const index = await open(path.join(dir, "markup.idx"), "r");
+		const span = Buffer.alloc(16);
+		try {
+			if ((await index.read(span, 0, 16, position * 16)).bytesRead !== 16)
+				reject("测试组索引不可用", 410);
+		} finally {
+			await index.close();
+		}
+		const input = await open(path.join(dir, "input"), "r");
+		try {
+			const start = Number(span.readBigUInt64LE(0)),
+				end = Number(span.readBigUInt64LE(8));
+			if (
+				!Number.isSafeInteger(start) ||
+				!Number.isSafeInteger(end) ||
+				end < start ||
+				end > (await input.stat()).size
+			)
+				reject("测试组索引不可用", 410);
+			res.attachment("point-" + req.params.point + "-group-" + group + ".in")
+				.type("application/octet-stream")
+				.set("Cache-Control", "private, no-store")
+				.set("Content-Length", String(end - start));
+			if (start === end) res.end();
+			else await pipeline(input.createReadStream({ start, end: end - 1 }), res);
+		} finally {
+			await input.close();
+		}
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") reject("本次评测材料已清理", 410);
+		throw error;
+	}
 });
 routes.get("/jobs/:jid/data", (req, res) => {
 	const j = one("SELECT problem,kind,verified FROM jobs WHERE id=?", Number(req.params.jid));

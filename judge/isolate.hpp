@@ -34,6 +34,10 @@ public:
 	Box& operator=(const Box&) = delete;
 	fs::path work;
 	fs::path readonly_data;
+	bool observe_validator = false;
+	bool polygon_reports = false;
+	std::string testset;
+	std::string group;
 	Execution run(const std::vector<std::string>& command, Limits limits, const fs::path& input,
 				  const fs::path& output, const fs::path& error, int input_fd = -1, int output_fd = -1,
 				  const std::vector<int>& extra_fds = {});

@@ -1,0 +1,7 @@
+#pragma once
+#include <utility>
+
+namespace csitest_sources {
+inline constexpr std::pair<const char*, const char*> headers[] = {
+@tool_headers@};
+}

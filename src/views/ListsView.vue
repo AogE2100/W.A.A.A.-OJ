@@ -4,14 +4,20 @@ import { ref } from "vue";
 import ProblemPicker from "../components/ProblemPicker.vue";
 import Form from "../components/ActionForm.vue";
 import type { Pages } from "../types/page.ts";
-const props = defineProps<{ catalog?: Pages["lists"]; detail?: Pages["list"]; logged: boolean }>();
+const props = defineProps<{ catalog?: Pages["lists"]; detail?: Pages["list"] }>();
 const team = ref(props.catalog?.canPublic ? "" : String(props.catalog?.teams[0]?.id ?? ""));
 const visibilityOptions = [
 	{ value: "private", label: "队内私密" },
 	{ value: "public", label: "对外公开" },
 ];
 function scope(name: string | null, open: number) {
-	return name === null ? "站点公共" : name + (open ? " · 公开" : " · 队内私密");
+	return name === null ? "公开" : name + (open ? " · 公开" : " · 队内私密");
+}
+function confirmDelete(event: Event) {
+	if (!window.confirm(`删除题单「${props.detail!.list.title}」？题库中的题目会保留。`)) {
+		event.preventDefault();
+		event.stopImmediatePropagation();
+	}
 }
 </script>
 <template>
@@ -26,7 +32,7 @@ function scope(name: string | null, open: number) {
 					v-model="team"
 					name="team"
 					:options="[
-						...(catalog.canPublic ? [{ value: '', label: '站点公共' }] : []),
+						...(catalog.canPublic ? [{ value: '', label: '公开' }] : []),
 						...catalog.teams.map((t) => ({ value: String(t.id), label: t.name })),
 					]"
 				/>
@@ -41,14 +47,14 @@ function scope(name: string | null, open: number) {
 					<tr>
 						<th>题单名称</th>
 						<th>范围</th>
-						<th>{{ logged ? "我的进度" : "题数" }}</th>
+						<th>我的进度</th>
 					</tr>
 				</thead>
 				<tbody>
 					<tr v-for="l in catalog.items" :key="l.id">
 						<td><a class="row-link" :href="'/lists/' + l.id">{{ l.title }}</a></td>
 						<td>{{ scope(l.team, l.teamPublic) }}</td>
-						<td><template v-if="logged">{{ l.solved }} / </template>{{ l.total }}</td>
+						<td>{{ l.solved }} / {{ l.total }}</td>
 					</tr>
 				</tbody>
 			</table>
@@ -58,9 +64,7 @@ function scope(name: string | null, open: number) {
 	<template v-if="detail">
 		<p>
 			<a href="/lists">题单</a> / {{ scope(detail.list.teamName, detail.list.team_public) }} ·
-			{{ detail.problems.length }} 题<span v-if="logged">
-				· 已通过 {{ detail.problems.filter((p) => p.solved).length }} 题</span
-			>
+			{{ detail.problems.length }} 题 · 已通过 {{ detail.problems.filter((p) => p.solved).length }} 题
 		</p>
 		<div class="sheet table-scroll">
 			<table>
@@ -68,16 +72,14 @@ function scope(name: string | null, open: number) {
 					<tr>
 						<th>题号</th>
 						<th>题目名称</th>
-						<th v-if="logged">我的进度</th>
+						<th>我的进度</th>
 					</tr>
 				</thead>
 				<tbody>
 					<tr v-for="p in detail.problems" :key="p.id">
 						<td>P{{ p.id }}</td>
 						<td><a class="row-link" :href="'/p/' + p.id">{{ p.title }}</a></td>
-						<td v-if="logged">
-							<span v-if="p.solved" class="status good">AC</span><span v-else>—</span>
-						</td>
+						<td><span v-if="p.solved" class="status good">AC</span><span v-else>—</span></td>
 					</tr>
 				</tbody>
 			</table>
@@ -104,6 +106,14 @@ function scope(name: string | null, open: number) {
 					></textarea>
 				</label>
 				<button>保存题单</button>
+			</Form>
+			<Form
+				inline-feedback
+				action-name="delete"
+				:revision="detail.list.revision"
+				@submit.capture="confirmDelete"
+			>
+				<button>删除题单</button>
 			</Form>
 		</details>
 	</template>

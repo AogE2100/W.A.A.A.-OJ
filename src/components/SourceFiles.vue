@@ -3,7 +3,7 @@ import AppSelect from "./AppSelect.vue";
 import { ref } from "vue";
 const props = defineProps<{ floatingFeedback?: boolean }>();
 const names = ref<string[]>([]);
-const entry = ref("");
+const entry = defineModel<string>("entry", { default: "" });
 const error = ref("");
 function select(event: Event) {
 	const input = event.target as HTMLInputElement;

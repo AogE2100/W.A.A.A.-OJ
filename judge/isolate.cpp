@@ -147,6 +147,10 @@ Execution Box::run(const std::vector<std::string>& command, Limits limits, const
 	const fs::path meta = fs::absolute(logs / "meta");
 	fs::remove(meta);
 	auto args = arguments();
+	if (!group.empty()) args.push_back("--env=CATSILICIDE_GROUP=" + group);
+	if (!testset.empty()) args.push_back("--env=CATSILICIDE_TESTSET=" + testset);
+	if (polygon_reports) args.push_back("--env=CATSILICIDE_POLYGON_REPORTS=1");
+	if (observe_validator) args.push_back("--env=CATSILICIDE_OBSERVE=1");
 	if (!readonly_data.empty())
 		args.push_back("--dir=/data=" + fs::absolute(readonly_data).string() + ":noexec");
 	if (!extra_fds.empty()) {

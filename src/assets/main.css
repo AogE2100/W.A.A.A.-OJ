@@ -866,10 +866,25 @@ legend:not(.sr-only) {
 	letter-spacing: normal;
 	line-height: 21px;
 }
-.statement p {
+.statement-markdown {
+	overflow-x: auto;
+}
+.statement-markdown img {
+	max-width: 100%;
+	height: auto;
+}
+.statement-markdown pre {
+	white-space: pre;
+	overflow-x: auto;
+}
+.statement-markdown blockquote {
+	margin-inline: 0;
+	padding-inline-start: 1em;
+	border-inline-start: 3px solid var(--line);
+}
+.statement-markdown p {
 	font-weight: 300;
 	margin: 0 0 1em;
-	white-space: pre-wrap;
 }
 .problem-layout.preview-layout {
 	grid-template-columns: minmax(0, 1fr);

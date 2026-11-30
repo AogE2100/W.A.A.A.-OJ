@@ -102,7 +102,8 @@ CREATE INDEX team_members_user ON team_members(user,joined);
 CREATE TABLE problem_lists(
 	id INTEGER PRIMARY KEY, title TEXT NOT NULL, owner INTEGER NOT NULL REFERENCES users,
 	team INTEGER REFERENCES teams, revision INTEGER NOT NULL DEFAULT 1,
-	team_public INTEGER NOT NULL DEFAULT 0 CHECK(team_public IN (0,1)));
+	team_public INTEGER NOT NULL DEFAULT 0 CHECK(team_public IN (0,1)),
+	deleted INTEGER NOT NULL DEFAULT 0 CHECK(deleted IN (0,1)));
 CREATE TABLE list_problems(
 	list INTEGER NOT NULL REFERENCES problem_lists, problem INTEGER NOT NULL REFERENCES problems,
 	position INTEGER NOT NULL, PRIMARY KEY(list,problem), UNIQUE(list,position));

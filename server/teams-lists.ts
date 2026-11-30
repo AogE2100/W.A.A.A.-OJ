@@ -25,7 +25,7 @@ export const captainTeams = (uid: number) =>
 	all("SELECT id,name FROM teams WHERE disbanded=0 AND captain=? ORDER BY id", uid);
 const listsFrom = `FROM problem_lists l LEFT JOIN teams t ON t.id=l.team
 	LEFT JOIN team_members m ON m.team=l.team AND m.user=? AND m.joined=1
-	WHERE (l.team IS NULL OR (t.disbanded=0 AND (l.team_public=1 OR m.joined=1)))`;
+	WHERE l.deleted=0 AND (l.team IS NULL OR (t.disbanded=0 AND (l.team_public=1 OR m.joined=1)))`;
 export const versionTitle =
 	"coalesce(nullif(json_extract(v.data,'$.' || json_extract(v.data,'$.default') || '.title'),''),nullif(json_extract(v.data,'$.zh.title'),''),json_extract(v.data,'$.en.title'))";
 const membership = `FROM teams t JOIN team_members m ON m.team=t.id WHERE t.disbanded=0 AND m.user=?`;
@@ -155,7 +155,7 @@ function teamVisibility(value: unknown, current: number) {
 	return reject("题单可见范围无效");
 }
 teamsLists.get("/lists", (_req, res) => {
-	const uid = res.locals.g.user?.id ?? 0;
+	const uid = logged(res);
 	const teams = all(`SELECT t.id,t.name ${membership} AND m.joined=1 ORDER BY t.id`, uid);
 	const canPublic = !externalViewer(res) && !!(res.locals.g.user?.author || res.locals.g.user?.admin);
 	page(res, "lists", {
@@ -182,7 +182,7 @@ teamsLists.get("/lists", (_req, res) => {
 	});
 });
 teamsLists.get("/lists/:lid", (req, res) => {
-	const uid = res.locals.g.user?.id ?? 0;
+	const uid = logged(res);
 	const { list, canEdit, canChangeVisibility } = listAccess(res, Number(req.params.lid));
 	const problems = all(
 		`SELECT p.number AS id,${versionTitle} AS title,
@@ -197,7 +197,15 @@ teamsLists.get("/lists/:lid", (req, res) => {
 teamsLists.post(["/lists", "/lists/:lid"], (req, res) => {
 	const uid = logged(res),
 		user = res.locals.g.user;
-	const id = tx(() => {
+	const destination = tx(() => {
+		if (req.params.lid && req.body.action === "delete") {
+			const { list, canEdit } = listAccess(res, Number(req.params.lid));
+			if (!canEdit) reject("无权删除题单", 403);
+			if (Number(req.body.rev) !== list.revision) reject("题单已更新，请刷新", 409);
+			run("DELETE FROM list_problems WHERE list=?", list.id);
+			run("UPDATE problem_lists SET deleted=1 WHERE id=?", list.id);
+			return "/lists";
+		}
 		let lid: number;
 		const name = title(req.body.title);
 		const external = Number(externalViewer(res));
@@ -228,7 +236,7 @@ teamsLists.post(["/lists", "/lists/:lid"], (req, res) => {
 					reject("只有已加入该队伍的成员可以创建团队题单", 403);
 			} else {
 				if (external || (!user.author && !user.admin)) reject("创建公共题单需要出题权限", 403);
-				if (req.body.visibility !== undefined) reject("站点公共题单不设队内可见范围");
+				if (req.body.visibility !== undefined) reject("公开题单不设队内可见范围");
 			}
 			lid = Number(
 				run(
@@ -262,7 +270,7 @@ teamsLists.post(["/lists", "/lists/:lid"], (req, res) => {
 		}
 		if (!ids.length) reject("请按顺序填写题号");
 		for (const [i, pid] of ids.entries()) run("INSERT INTO list_problems VALUES(?,?,?)", lid, pid, i);
-		return lid;
+		return "/lists/" + lid;
 	});
-	res.redirect(303, "/lists/" + id);
+	res.redirect(303, destination);
 });

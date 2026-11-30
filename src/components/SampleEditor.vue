@@ -2,7 +2,7 @@
 import { computed, ref } from "vue";
 import SampleNumbering from "./SampleNumbering.vue";
 import type { PublicSample } from "../../shared/sample.ts";
-const props = defineProps<{ samples: PublicSample[] }>();
+const props = defineProps<{ canEdit: boolean; samples: PublicSample[] }>();
 function row(sample?: PublicSample, original = -1) {
 	return {
 		original,
@@ -52,7 +52,7 @@ function changes() {
 defineExpose({ changes });
 </script>
 <template>
-	<div class="work-split">
+	<div :class="{ 'work-split': canEdit || selected !== null }">
 		<div>
 			<h2>公共样例 <small>{{ rows.length }} 份</small></h2>
 			<p v-if="!rows.length" class="muted">尚未添加公共样例。</p>
@@ -70,32 +70,49 @@ defineExpose({ changes });
 						<td>{{ r.mode === "groups" ? "测试组号" : "行号" }}</td>
 						<td>
 							<div class="row-actions">
-								<button type="button" @click="selected = i">编辑</button
-								><button type="button" @click="remove(i)">删除</button>
+								<button type="button" @click="selected = i">
+									{{ canEdit ? "编辑" : "查看" }}
+								</button>
+								<button v-if="canEdit" type="button" @click="remove(i)">删除</button>
 							</div>
 						</td>
 					</tr>
 				</tbody>
 			</table>
 		</div>
-		<div class="work-side">
-			<h2>{{ selected === null ? "添加公共样例" : "编辑样例 " + (selected + 1) }}</h2>
-			<label>公共样例输入<textarea v-model="editing.input" spellcheck="false"></textarea></label>
-			<label>公共样例输出<textarea v-model="editing.output" spellcheck="false"></textarea></label>
+		<div v-if="canEdit || selected !== null" class="work-side">
+			<h2>
+				{{ selected === null ? "添加公共样例" : (canEdit ? "编辑样例 " : "样例 ") + (selected + 1) }}
+			</h2>
+			<label
+				>公共样例输入<textarea
+					:readonly="!canEdit"
+					v-model="editing.input"
+					spellcheck="false"
+				></textarea>
+			</label>
+			<label
+				>公共样例输出<textarea
+					:readonly="!canEdit"
+					v-model="editing.output"
+					spellcheck="false"
+				></textarea>
+			</label>
 			<SampleNumbering
+				:disabled="!canEdit"
 				v-model:mode="editing.mode"
 				v-model:header="editing.header"
 				v-model:groups="editing.groups"
 			/>
 			<button
-				v-if="selected === null"
+				v-if="canEdit && selected === null"
 				type="button"
 				:disabled="!editing.input && !editing.output"
 				@click="append"
 			>
 				添加样例
 			</button>
-			<button v-else type="button" @click="selected = null">保存样例</button>
+			<button v-else-if="canEdit" type="button" @click="selected = null">保存样例</button>
 		</div>
 	</div>
 </template>

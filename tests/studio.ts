@@ -1,9 +1,10 @@
 // Browser and HTTP regressions using an isolated site database.
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { strToU8, zipSync } from "fflate";
 import { chromium } from "playwright";
 import type { Draft } from "../shared/problem.ts";
 
@@ -93,17 +94,23 @@ try {
 		{ name: "锁版本", starts: 2e9, ends: 2e9 + 7200, freeze: 0, externalOpen: "0", problems: "1000" },
 		303,
 	);
+	run("INSERT INTO attachment_blobs VALUES(?,?)", "relay-notes", Buffer.from("relay rules"));
 	const second = {
 		...old,
 		zh: {
 			title: "新题",
 			background: "运动会即将开始。",
-			body: "计算两名队员的总用时。",
+			body: "计算**总用时**。\n\n| 队员 | 时间 |\n| --- | --- |\n| A | 1 |",
 			input: "两个整数，分别表示两名队员的用时。",
 			output: "输出总用时。",
 			explanation: "两名队员各用时一分钟，总用时为两分钟。",
 		},
-		samples: [{ input: "1 1", output: "2" }],
+		en: { title: "Relay", explanation: "Add `1 + 1`.", attachments: "Race notes." },
+		publicFiles: [{ name: "race notes.txt", digest: "relay-notes" }],
+		samples: [
+			{ input: "1 1", output: "2" },
+			{ input: "```\n  x", output: "**literal**" },
+		],
 		time: 4,
 		checker: { kind: "yesno" },
 		cases: { "1": { source: "upload", in: "second input", out: "second answer" } },
@@ -126,8 +133,49 @@ try {
 	await page.getByRole("heading", { name: "题目背景" }).waitFor();
 	await page.getByText("运动会即将开始。", { exact: true }).waitFor();
 	for (const name of ["题目描述", "输入格式", "输出格式", "样例输入", "样例输出", "样例说明"])
-		await page.getByRole("heading", { name, exact: true }).waitFor();
+		await page.getByRole("heading", { name, exact: true }).first().waitFor();
 	await page.getByText(second.zh.explanation, { exact: true }).waitFor();
+	// The reader copies the localized source, including untranslated fields and literal sample data.
+	await page.getByRole("link", { name: "English", exact: true }).click();
+	await page.getByRole("cell", { name: "A", exact: true }).waitFor();
+	await context.grantPermissions(["clipboard-write", "clipboard-read"], { origin: base });
+	await page.getByRole("button", { name: "复制题面", exact: true }).click();
+	await page.getByText("已复制 Markdown 题面", { exact: true }).waitFor();
+	const copied = await page.evaluate<string>("navigator.clipboard.readText()");
+	assert.equal(
+		copied,
+		[
+			"# Relay",
+			"Time limit: 4 s · Memory limit: 128 MiB",
+			"Input: standard input · Output: standard output",
+			"## Background",
+			"运动会即将开始。",
+			"## Description",
+			"计算**总用时**。\n\n| 队员 | 时间 |\n| --- | --- |\n| A | 1 |",
+			"## Input Format",
+			"两个整数，分别表示两名队员的用时。",
+			"## Output Format",
+			"输出总用时。",
+			"## Sample 1",
+			"### Sample Input",
+			"```\n1 1\n```",
+			"### Sample Output",
+			"```\n2\n```",
+			"## Sample 2",
+			"### Sample Input",
+			"````\n```\n  x\n````",
+			"### Sample Output",
+			"```\n**literal**\n```",
+			"## Sample Explanation",
+			"Add `1 + 1`.",
+			"## Attachments",
+			"Race notes.",
+			`- [race notes.txt](<${base}/api/p/1000/attachments/${published}/relay-notes?name=race+notes.txt>)`,
+		].join("\n\n") + "\n",
+	);
+	const download = /\]\(<(https?:[^>]+)>\)/.exec(copied);
+	assert.ok(download);
+	assert.equal(await (await page.request.get(download[1])).text(), "relay rules");
 	assert.equal(problem.d.time, 4);
 	const newJob = Number(
 		(await post("/p/1000", { version: published, code: "int main(){}" }, 303))
@@ -186,7 +234,16 @@ try {
 	await page.getByLabel("公共样例输出").fill("four");
 	await page.getByRole("button", { name: "保存样例", exact: true }).click();
 	await section("检查器");
-	await page.getByRole("combobox", { name: "答案检查方式" }).click();
+	const checkerSelect = page.getByRole("combobox", { name: "答案检查方式" });
+	await checkerSelect.click();
+	await page.getByRole("option", { name: "自定义 C++ checker" }).click();
+	// This file would exceed the upload limit if switching to a preset still sent it.
+	await page.getByLabel("自定义 checker 源文件").setInputFiles({
+		name: "unused.cpp",
+		mimeType: "text/plain",
+		buffer: Buffer.alloc(4 * 1024 ** 2 + 1),
+	});
+	await checkerSelect.click();
 	await page.getByRole("option", { name: "YES / NO（忽略大小写）" }).click();
 	await section("出题程序");
 	await page.locator('form:has(input[value="program"]) [name="code"]').fill("int main(){}");
@@ -283,15 +340,56 @@ try {
 		historyRow.getByRole("link", { name: "报告 #" + trial.id, exact: true }).click(),
 	]);
 	await details.getByRole("heading", { name: "测试报告 #" + trial.id }).waitFor();
+	const attempt = "trial-" + trial.id + "-fixture";
+	const files = path.join(home, "artifacts", attempt, "case-1");
+	mkdirSync(files, { recursive: true });
+	writeFileSync(path.join(files, "input"), "2\r\na\r\nb c\r\n");
+	const offsets = Buffer.alloc(32);
+	[3, 6, 6, 11].forEach((v, i) => offsets.writeBigUInt64LE(BigInt(v), i * 8));
+	writeFileSync(path.join(files, "markup.idx"), offsets);
+	const sparseFiles = path.join(home, "artifacts", attempt, "case-2");
+	mkdirSync(sparseFiles);
+	writeFileSync(path.join(sparseFiles, "input"), "2\r\nA\r\nB C\r\n");
+	writeFileSync(path.join(sparseFiles, "markup.idx"), offsets);
+	run(
+		"INSERT INTO judge_materials(directory,job,expires) VALUES(?,?,datetime('now','+1 day'))",
+		attempt,
+		trial.id,
+	);
 	run(
 		"UPDATE jobs SET state='done',result=? WHERE id=?",
 		JSON.stringify({
 			passed: true,
+			markupAttempt: attempt,
+			insights: {
+				reported: 2,
+				expected: 2,
+				partial: false,
+				bounds: [],
+				features: [],
+				markup: [
+					{ point: "7", slot: 1, groups: 2 },
+					{ point: "9", slot: 2, groups: 2, ids: [7, 123456] },
+				],
+			},
 			rows: [{ program: "main", point: "7", expected: "AC", actual: "AC", detail: "" }],
 		}),
 		trial.id,
 	);
 	await details.getByRole("list", { name: "报告明细" }).getByText("实际 AC").waitFor();
+	await details.getByRole("spinbutton", { name: /组号/ }).fill("2");
+	const downloaded = details.waitForEvent("download");
+	await details.getByRole("button", { name: "下载原始输入" }).click();
+	assert.equal(readFileSync((await (await downloaded).path())!, "utf8"), "b c\r\n");
+	await details.getByRole("combobox", { name: /测试点/ }).click();
+	await details.getByRole("option", { name: "9", exact: true }).click();
+	await details.getByRole("combobox", { name: /组号/ }).click();
+	await details.getByRole("option", { name: "123456", exact: true }).click();
+	const sparseDownload = details.waitForEvent("download");
+	await details.getByRole("button", { name: "下载原始输入" }).click();
+	const file = await sparseDownload;
+	assert.equal(file.suggestedFilename(), "point-9-group-123456.in");
+	assert.equal(readFileSync((await file.path())!, "utf8"), "B C\r\n");
 	await details.close();
 	await historyPage.close();
 
@@ -321,7 +419,9 @@ try {
 	await localRow.getByRole("button", { name: "查看" }).click();
 	await page.getByText("local file", { exact: true }).waitFor();
 	assert.equal(contents().cases["7"], undefined);
-	page.once("dialog", (dialog) => dialog.accept());
+	await exit();
+	await page.waitForURL(base + "/studio");
+	assert.equal(contents().zh.title, "作者草稿");
 	await open();
 	await section("题面");
 	await field("zh_title").fill("新验题快照");
@@ -523,11 +623,34 @@ try {
 	setup.cases = { "1": { source: "manual", in: "original" } };
 	setup.programs.gen = { role: "generator", code: "int main(){}", language: "cpp", filename: "gen.cpp" };
 	run("UPDATE problems SET draft=? WHERE id=?", JSON.stringify(setup), Number(generation.split("/").pop()));
+	const direct = { action: "generate", rev: 1, key: "3", generator: "gen", args: '["--n=2"]' };
+	await post(generation + "?edit=stage", { ...direct, seed: "-9223372036854775809" }, 400);
+	const stagedPoint = await post(generation + "?edit=stage", { ...direct, seed: "9007199254740993" }, 200);
+	const stageId = (await stagedPoint.json()).stage;
+	const singleTrial = await post(
+		generation + "?stage=" + stageId,
+		{
+			action: "trial",
+			rev: 1,
+			request: crypto.randomUUID(),
+			point: "3",
+		},
+		303,
+	);
+	const singleJob = Number(singleTrial.headers().location.split("/").pop());
+	const singlePayload = JSON.parse(String(one("SELECT payload FROM jobs WHERE id=?", singleJob)!.payload));
+	assert.equal(singlePayload.cases["3"].seed, "9007199254740993");
+
 	await page.goto(base + generation);
 	await section("测试数据");
 	await page.getByRole("button", { name: "生成测试点", exact: true }).click();
 	const commands = page.getByLabel("生成命令");
-	const plan = 'gen "small graph" 42 > $\ngen 99 > 1';
+	const plan =
+		'gen "small graph" -9223372036854775808 > [$, 15]\ngen --n=12 9223372036854775807 > 1\ngen "small graph" -9223372036854775808 > [16]';
+	await commands.fill(plan.replace("9223372036854775807", "9223372036854775808"));
+	await page.getByRole("button", { name: "加入生成计划" }).click();
+	await page.getByRole("alert").filter({ hasText: "种子" }).waitFor();
+	assert.deepEqual((await read(generation)).d.cases, setup.cases);
 	await commands.fill(plan);
 	await page.getByRole("button", { name: "加入生成计划" }).click();
 	await page.getByRole("alert").filter({ hasText: "同编号" }).waitFor();
@@ -535,21 +658,164 @@ try {
 	await page.getByLabel("允许替换指定编号的已有测试点").check();
 	await exit();
 	await page.waitForURL(base + "/studio");
-	assert.deepEqual((await read(generation)).d.cases, {
-		"1": { source: "generated", generator: "gen", args: [], seed: "99" },
-		"2": { source: "generated", generator: "gen", args: ["small graph"], seed: "42" },
+	const savedPlan = (await read(generation)).d.cases as Draft["cases"];
+	assert.deepEqual(savedPlan["1"], {
+		source: "generated",
+		generator: "gen",
+		args: ["--n=12"],
+		seed: "9223372036854775807",
+	});
+	assert.deepEqual(
+		[savedPlan["2"].outputIndex, savedPlan["15"].outputIndex, savedPlan["16"].outputIndex],
+		[1, 2, 1],
+	);
+	assert.ok(savedPlan["2"].batch && savedPlan["16"].batch);
+	assert.equal(savedPlan["2"].batch, savedPlan["15"].batch);
+	assert.notEqual(savedPlan["16"].batch, savedPlan["2"].batch);
+	assert.equal(savedPlan["15"].seed, "-9223372036854775808");
+	const revision = (await read(generation)).p.rev;
+	const moved = await post(
+		generation + "?edit=stage",
+		{ action: "move_case", rev: revision, key: "15", target: "1" },
+		200,
+	);
+	const movedStage = (await moved.json()).stage;
+	const movedTrial = await post(
+		generation + "?stage=" + movedStage,
+		{ action: "trial", rev: revision, point: "1", request: crypto.randomUUID() },
+		303,
+	);
+	const movedId = Number(movedTrial.headers().location.split("/").pop());
+	const movedPayload = JSON.parse(String(one("SELECT payload FROM jobs WHERE id=?", movedId)!.payload));
+	assert.equal(movedPayload.cases["1"].batch, savedPlan["15"].batch);
+	assert.equal(movedPayload.cases["1"].outputIndex, 2);
+	const uploadDraft = "/studio/" + (await createDraft());
+	await page.goto(base + uploadDraft + "#programs");
+	const addProgram = page.locator('form:has(input[value="program"])');
+	for (const answer of [1, 2]) {
+		await addProgram.getByRole("combobox", { name: "用途" }).click();
+		await page.getByRole("option", { name: "预期错误解", exact: true }).click();
+		await addProgram.locator("[name=cpp]").setInputFiles({
+			name: "wrong.cpp",
+			mimeType: "text/plain",
+			buffer: Buffer.from(`#include <cstdio>\nint main(){std::puts("${answer}");}`),
+		});
+		if (answer === 1) {
+			assert.equal(await addProgram.getByLabel("程序名", { exact: true }).inputValue(), "wrong.cpp");
+			await addProgram.getByLabel("程序名", { exact: true }).fill("wrong.txt");
+			await addProgram.getByRole("button", { name: "加入程序列表" }).click();
+			await page.getByRole("alert").filter({ hasText: "程序名" }).waitFor();
+			await addProgram.getByLabel("程序名", { exact: true }).fill("wrong.cpp");
+		}
+		await addProgram.getByRole("button", { name: "加入程序列表" }).click();
+		await page
+			.getByRole("row")
+			.filter({ hasText: "wrong.cpp" })
+			.nth(answer - 1)
+			.waitFor();
+	}
+	await addProgram.getByRole("combobox", { name: "用途" }).click();
+	await page.getByRole("option", { name: "其他正确解", exact: true }).click();
+	await addProgram.getByLabel("程序名", { exact: true }).fill("sum.py");
+	await addProgram.getByLabel("或粘贴源码").fill("print(sum(map(int, input().split())))");
+	await addProgram.getByRole("button", { name: "加入程序列表" }).click();
+	await page.getByRole("row").filter({ hasText: "sum.py" }).waitFor();
+	await addProgram.getByLabel("按文件名上传参考解").check();
+	await addProgram.locator('[name="sources"]').setInputFiles([
+		{ name: "helper.py", mimeType: "text/plain", buffer: Buffer.from("def value(): return 5") },
+		{
+			name: "solve.py",
+			mimeType: "text/plain",
+			buffer: Buffer.from("from helper import value\nprint(value())"),
+		},
+	]);
+	assert.equal(await addProgram.getByLabel("程序名", { exact: true }).inputValue(), "helper.py");
+	await addProgram.getByRole("combobox", { name: "入口文件" }).click();
+	await page.getByRole("option", { name: "solve.py" }).click();
+	assert.equal(await addProgram.getByLabel("程序名", { exact: true }).inputValue(), "solve.py");
+	await addProgram.getByRole("button", { name: "加入程序列表" }).click();
+	await page.getByRole("row").filter({ hasText: "solve.py" }).waitFor();
+	await exit();
+	await page.waitForURL(base + "/studio");
+	const solutions = (await read(uploadDraft)).d.programs;
+	assert.equal(solutions.main.filename, "solve.py");
+	assert.equal(solutions.main.extraFiles[0].name, "helper.py");
+	assert.equal(solutions.sum.language, "python3");
+	assert.equal(solutions.sum.filename, "sum.py");
+	assert.equal(solutions.wrong.role, "WA");
+	assert.equal(solutions.wrong.code, '#include <cstdio>\nint main(){std::puts("1");}');
+	assert.equal(solutions["wrong-2"].role, "WA");
+	assert.equal(solutions["wrong-2"].code, '#include <cstdio>\nint main(){std::puts("2");}');
+	const zipDraft = "/studio/" + (await createDraft());
+	await page.goto(base + zipDraft + "#cases");
+	await page.getByRole("group", { name: "添加方式" }).getByRole("button", { name: "导入 ZIP" }).click();
+	const zipForm = page.locator('form:has([name="archive"])');
+	const importZip = () => zipForm.getByRole("button", { name: "导入 ZIP" }).click();
+	const selectZip = (entries: Record<string, Uint8Array>) =>
+		zipForm.getByLabel("测试点 ZIP").setInputFiles({
+			name: "cases.zip",
+			mimeType: "application/zip",
+			buffer: Buffer.from(zipSync(entries)),
+		});
+	await zipForm.getByLabel("测试点 ZIP").setInputFiles("example/ordinary.zip");
+	await importZip();
+	const pointRow = (id: string) =>
+		page.getByRole("row").filter({ has: page.getByRole("cell", { name: id, exact: true }) });
+	await pointRow("1").waitFor();
+	await selectZip({ "2.in": strToU8("new input"), "3.out": strToU8("orphan") });
+	await importZip();
+	await page.getByRole("alert").filter({ hasText: "3.in" }).waitFor();
+	assert.equal(await pointRow("2").count(), 0);
+	await selectZip({
+		"测试数据/": new Uint8Array(),
+		"测试数据/1.out": strToU8("12"),
+		"测试数据/1.in": strToU8("3 4"),
+		"测试数据/2.in": strToU8("5 6"),
+		"测试数据/.DS_Store": new Uint8Array(),
+		"__MACOSX/测试数据/._1.in": new Uint8Array(),
+	});
+	await importZip();
+	await page.getByRole("alert").filter({ hasText: "同编号" }).waitFor();
+	await pointRow("1").getByRole("button", { name: "查看" }).click();
+	await page.getByText("289", { exact: true }).waitFor();
+	await zipForm.getByLabel("允许替换同编号的已有测试点").check();
+	await importZip();
+	await pointRow("2").waitFor();
+	await selectZip({ "3.in": new Uint8Array(256 * 1024 + 1) });
+	await importZip();
+	await page.getByRole("alert").filter({ hasText: "256 KiB" }).waitFor();
+	await section("题面");
+	await field("zh_title").fill("保留题面和有效测试点");
+	const repeatedUploads: string[] = [];
+	page.on("request", (request) => {
+		if (request.postDataBuffer()?.includes(Buffer.from('name="archive"; filename="cases.zip"')))
+			repeatedUploads.push(request.url());
+	});
+	await exit();
+	await page.waitForURL(base + "/studio");
+	const savedZipDraft = (await read(zipDraft)).d;
+	assert.equal(savedZipDraft.zh.title, "保留题面和有效测试点");
+	assert.equal(repeatedUploads.length, 0);
+	assert.deepEqual(savedZipDraft.cases, {
+		"1": { source: "zip", in: "3 4", out: "12" },
+		"2": { source: "zip", in: "5 6" },
 	});
 	const bilingual = "/studio/" + (await createDraft());
 	await page.goto(base + bilingual + "#statement");
 	await field("zh_title").fill("中文草稿");
 	await page.getByRole("button", { name: "English", exact: true }).click();
 	await field("en_title").fill("English only");
+	await field("en_body").fill("    indented code\n\n- alpha\n- beta\n\n<b>literal HTML</b>");
 	await page.getByRole("button", { name: "移除中文题面" }).click();
 	await exit();
 	await page.waitForURL(base + "/studio");
 	const preview = await read(bilingual + "/preview?lang=zh");
 	assert.equal(preview.lang, "en");
 	assert.equal(preview.t.title, "English only");
+	await page.goto(base + bilingual + "/preview?lang=zh");
+	await page.getByRole("listitem").filter({ hasText: "beta" }).waitFor();
+	await page.getByText("<b>literal HTML</b>", { exact: true }).waitFor();
+	assert.equal(await page.locator("pre code").innerText(), "indented code\n");
 	await page.goto(base + bilingual + "#verify");
 	await page.getByRole("button", { name: "验题", exact: true }).click();
 	await page.waitForURL(/\/jobs\/\d+$/);
@@ -566,6 +832,73 @@ try {
 	assert.equal((await read(bilingual + "/preview?lang=zh")).t.title, "中文草稿");
 	await page.goto(base + "/p/1001");
 	await page.getByRole("heading", { name: "先发布的题" }).waitFor();
+	// The signed-in admin may inspect the full workspace of another author and delete their unnumbered draft.
+	const writer = run(
+		"INSERT INTO users(name,password,author) VALUES('writer',?,1)",
+		passwordHash("writer-test"),
+	);
+	const foreign = blank();
+	foreign.zh.title = "他人的草稿";
+	foreign.en.title = "Private draft";
+	foreign.samples = [{ input: "6 7", output: "42" }];
+	foreign.cases = { "1": { source: "manual", in: "8 9", out: "72" } };
+	foreign.programs.main = { role: "main", filename: "main.cpp", language: "cpp", code: "int main(){}" };
+	const original = JSON.stringify(foreign);
+	const otherId = Number(
+		run("INSERT INTO problems(owner,rev,draft) VALUES(?,1,?)", writer.lastInsertRowid, original)
+			.lastInsertRowid,
+	);
+	const otherPath = "/studio/" + otherId;
+	await page.goto(base + "/studio");
+	await page.getByRole("link", { name: "查看 他人的草稿", exact: true }).click();
+	await page.getByRole("heading", { name: "他人的草稿" }).waitFor();
+	assert.equal(new URL(page.url()).pathname, otherPath);
+	await section("题面");
+	await page.getByRole("button", { name: "English", exact: true }).click();
+	assert.equal(await field("en_title").inputValue(), "Private draft");
+	assert.equal(await field("en_title").isEditable(), false);
+	await section("评测配置");
+	assert.equal(await field("policy").inputValue(), foreign.policy);
+	assert.equal(await field("policy").isEditable(), false);
+	await section("出题程序");
+	await page.getByRole("button", { name: "查看", exact: true }).click();
+	await page.getByText("int main(){}", { exact: true }).waitFor();
+	await section("测试数据");
+	await page.getByRole("button", { name: "查看", exact: true }).click();
+	await page.getByText("72", { exact: true }).waitFor();
+	await page.getByRole("link", { name: "公共样例", exact: true }).click();
+	await page.getByRole("button", { name: "查看", exact: true }).click();
+	assert.equal(await page.getByLabel("公共样例输出").inputValue(), "42");
+	assert.equal(await page.getByLabel("公共样例输出").isEditable(), false);
+	await post(otherPath, { action: "statement", rev: 1, zh_title: "改写" }, 403);
+	await post(otherPath + "/program", { action: "program", rev: 1 }, 403);
+	const forbiddenUpload = await page.request.post(base + "/api" + otherPath + "/points", {
+		headers: { "X-CSRF-Token": token },
+		multipart: {
+			rev: "1",
+			key: "1",
+			input_file: { name: "1.in", mimeType: "text/plain", buffer: Buffer.from("0") },
+		},
+	});
+	assert.equal(forbiddenUpload.status(), 403);
+	await page.getByRole("link", { name: "预览", exact: true }).click();
+	await page.getByRole("link", { name: "返回工作台" }).click();
+	await exit();
+	await page.waitForURL(base + "/studio");
+	assert.equal(one("SELECT draft FROM problems WHERE id=?", otherId)!.draft, original);
+	page.once("dialog", (dialog) => dialog.accept());
+	await page.getByRole("button", { name: "删除草稿 他人的草稿" }).click();
+	await page.getByRole("link", { name: "他人的草稿", exact: true }).waitFor({ state: "detached" });
+	assert.equal((await page.request.get(base + "/api" + otherPath + "/preview")).status(), 404);
+	const writerPage = await browser.newPage();
+	await writerPage.goto(base + "/account/login");
+	await writerPage.getByLabel("账号", { exact: true }).fill("writer");
+	await writerPage.getByLabel("密码").fill("writer-test");
+	await writerPage.getByRole("button", { name: "确认" }).click();
+	await writerPage.waitForURL(base + "/");
+	assert.equal((await writerPage.request.get(base + "/api/studio/1")).status(), 403);
+	assert.equal((await writerPage.request.get(base + "/api/studio/1/points/1/in?rev=1")).status(), 403);
+	await writerPage.close();
 	console.log(
 		"PASS studio exit, cross-editor retention, conflicts, atomic verify and retries, latest report binding and pinned consumers",
 	);

@@ -1,0 +1,4 @@
+{
+	"cmake.sourceDirectory": ["${workspaceFolder}/judge", "${workspaceFolder}/csitest"],
+	"C_Cpp.default.compilerPath": "/opt/homebrew/bin/g++-16"
+}

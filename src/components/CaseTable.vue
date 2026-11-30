@@ -4,6 +4,7 @@ import { type Point } from "../../shared/problem.ts";
 import Form from "./ActionForm.vue";
 
 const props = defineProps<{
+	canEdit: boolean;
 	stage: string;
 	cases: Record<string, Point>;
 	problem: number;
@@ -91,17 +92,17 @@ async function toggle(id: string, mode: Panel) {
 								下载
 							</button>
 						</template>
-						<Form v-if="rows.length > 1" action-name="move_case" :revision="revision">
+						<Form v-if="canEdit && rows.length > 1" action-name="move_case" :revision="revision">
 							<input type="hidden" name="key" :value="id" />
 							<button v-if="index" name="target" :value="rows[index - 1][0]">上移</button>
 							<button v-if="index + 1 < rows.length" name="target" :value="rows[index + 1][0]">
 								下移
 							</button>
 						</Form>
-						<Form action-name="trial" :revision="revision">
+						<Form v-if="canEdit" action-name="trial" :revision="revision">
 							<button name="point" :value="id">测试</button>
 						</Form>
-						<Form action-name="delete_case" :revision="revision"
+						<Form v-if="canEdit" action-name="delete_case" :revision="revision"
 							><button name="key" :value="id">删除</button></Form
 						>
 					</div>
@@ -130,6 +131,7 @@ async function toggle(id: string, mode: Panel) {
 					<div v-else>
 						生成器 {{ point.generator }} · 参数
 						<code>{{ JSON.stringify(point.args ?? []) }}</code> · 种子 {{ point.seed }}
+						<template v-if="point.batch"> · 输出文件 {{ point.outputIndex }}</template>
 					</div>
 				</td>
 			</tr>

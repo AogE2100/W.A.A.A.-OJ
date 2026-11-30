@@ -24,7 +24,7 @@ const dateFormat = new Intl.DateTimeFormat("zh-CN", {
 		<Form inline-feedback target="/problems"><button>新建题目</button></Form>
 	</div>
 	<section class="sheet">
-		<h2>可维护的题目</h2>
+		<h2>题目列表</h2>
 		<table v-if="problems.length">
 			<thead>
 				<tr>
@@ -48,8 +48,8 @@ const dateFormat = new Intl.DateTimeFormat("zh-CN", {
 							<a
 								class="problem-action"
 								:href="'/studio/' + p.id"
-								:aria-label="'编辑 ' + p.title"
-								><span>编辑</span></a
+								:aria-label="(p.canEdit ? '编辑 ' : '查看 ') + p.title"
+								><span>{{ p.canEdit ? "编辑" : "查看" }}</span></a
 							>
 							<Form
 								v-if="!p.number"
@@ -70,7 +70,7 @@ const dateFormat = new Intl.DateTimeFormat("zh-CN", {
 				</tr>
 			</tbody>
 		</table>
-		<p v-else>暂无可维护的题目。</p>
+		<p v-else>暂无题目。</p>
 	</section>
 </template>
 

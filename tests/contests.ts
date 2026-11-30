@@ -134,18 +134,20 @@ try {
 	await member.post(memberList, { ...form, rev: 1, visibility: "invalid" }, 400);
 	await guest.get(memberList, "denied");
 	await member.post(memberList, { ...form, rev: 1, visibility: "public" });
-	assert.equal((await guest.get(memberList)).problems.length, 0);
+	await guest.get(memberList, 401);
+	assert.equal((await outsider.get(memberList)).problems.length, 0);
 	assert.equal(
 		(await outsider.get("lists")).items.find(
 			(list: { title: string; id: number }) => list.id === Number(memberList.split("/")[1]),
 		).total,
 		0,
 	);
+	await solo.post(memberList, { action: "delete", rev: 2 }, 403);
 	await solo.post(memberList, { ...form, rev: 2 }, "denied");
 	await member.post(memberList, { ...form, rev: 1, visibility: "private" }, 409);
 	await member.post(memberList, { ...form, rev: 2, visibility: "private" });
 	await outsider.get(memberList, "denied");
-	assert.equal((await guest.get("lists")).items.length, 1);
+	await guest.get("lists", 401);
 	await member.get("lists/2");
 	await guest.get("lists/2", "denied");
 	await solo.get("lists/2", "denied");
@@ -324,7 +326,8 @@ try {
 			problems: "1001 1000",
 		})
 	).slice(1);
-	assert.equal((await guest.get(externalList)).problems.length, 2);
+	await guest.get(externalList, 401);
+	assert.equal((await outsider.get(externalList)).problems.length, 2);
 	await admin.post("p/1001/access", { externalOpen: "0" });
 	assert.equal((await outsider.get("problems")).total, 2);
 	await outsider.get("p/1001?contest=1", "denied");

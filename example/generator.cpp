@@ -1,10 +1,15 @@
-#include <iostream>
-#include <random>
-#include <string>
+#include "csitest.hpp"
+
 int main(int argc, char** argv) {
-	if (argc != 3) return 1;
-	int upper = std::stoi(argv[1]);
-	if (upper < 0 || upper > 100000) return 1;
-	std::mt19937 rng(std::stoul(argv[2]));
-	std::cout << rng() % (upper + 1) << '\n';
+	return csitest::generate(argc, argv, [](auto& rng, auto args, auto& out) {
+		if (args.size() != 1)
+			throw std::invalid_argument("expected the upper bound");
+		const auto upper = args.front();
+		int limit{};
+		const auto result = std::from_chars(upper.data(), upper.data() + upper.size(), limit);
+		if (result.ec != std::errc{} || result.ptr != upper.data() + upper.size() || limit < 0 ||
+			limit > 100000)
+			throw std::invalid_argument("upper bound must be an integer in [0, 100000]");
+		out << rng.integer(0, limit) << '\n';
+	});
 }

@@ -175,6 +175,7 @@ onUnmounted(() => {
 			><RailIcon name="library" />题库</a
 		>
 		<a
+			v-if="view?.user"
 			class="rail-item"
 			href="/lists"
 			:aria-current="view?.page === 'lists' || view?.page === 'list' ? 'page' : undefined"
@@ -182,7 +183,7 @@ onUnmounted(() => {
 			<RailIcon name="list" />题单
 		</a>
 		<a
-			v-if="fullAccess"
+			v-if="view?.user && fullAccess"
 			class="rail-item"
 			href="/history"
 			:aria-current="
@@ -254,8 +255,8 @@ onUnmounted(() => {
 		<ContestsView v-else-if="view.page === 'contests'" :catalog="view.data" :logged="!!view.user" />
 		<RegistrationsView v-else-if="view.page === 'registrations'" v-bind="view.data" />
 		<ContestsView v-else-if="view.page === 'contest'" :detail="view.data" :logged="!!view.user" />
-		<ListsView v-else-if="view.page === 'lists'" :catalog="view.data" :logged="!!view.user" />
-		<ListsView v-else-if="view.page === 'list'" :detail="view.data" :logged="!!view.user" />
+		<ListsView v-else-if="view.page === 'lists'" :catalog="view.data" />
+		<ListsView v-else-if="view.page === 'list'" :detail="view.data" />
 		<TeamsView v-else-if="view.page === 'teams'" v-bind="view.data" />
 		<TeamView v-else-if="view.page === 'team'" v-bind="view.data" />
 		<OptionsView

@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import AppSelect from "./AppSelect.vue";
+defineProps<{ disabled?: boolean }>();
 const sampleMode = defineModel<string>("mode", { required: true });
 const countHeader = defineModel<boolean>("header", { required: true });
 const groupRows = defineModel<string>("groups", { required: true });
 </script>
 <template>
 	<AppSelect
+		:disabled="disabled"
 		label="样例左侧编号"
 		name="sample_mode"
 		v-model="sampleMode"
@@ -17,8 +19,8 @@ const groupRows = defineModel<string>("groups", { required: true });
 	<fieldset v-if="sampleMode === 'groups'">
 		<legend>多组样例</legend>
 		<label
-			><input type="checkbox" name="sample_count_header" v-model="countHeader" /> 输入首行是总组数
-			T（该行不编号）</label
+			><input type="checkbox" name="sample_count_header" :disabled="disabled" v-model="countHeader" />
+			输入首行是总组数 T（该行不编号）</label
 		>
 		<label
 			>每组的输入行数和输出行数
@@ -28,6 +30,7 @@ const groupRows = defineModel<string>("groups", { required: true });
 				required
 				placeholder="2 1&#10;3 2"
 				aria-describedby="sample-group-help"
+				:readonly="disabled"
 				v-model="groupRows"
 			></textarea>
 		</label>

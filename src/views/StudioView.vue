@@ -58,7 +58,9 @@ const { root, d, stage, trialReports, busy, dirty, submit, refreshAfterRender, e
 			programRole.value = "main";
 			bundle.value = false;
 			sourceFile.value = undefined;
-			pastedFilename.value = "main.cpp";
+			programFilename.value = "main.cpp";
+			customFilename.value = false;
+			bundleEntry.value = "";
 		}
 	},
 	showNotice,
@@ -124,10 +126,24 @@ const referenceSolution = computed(
 	() => !["interactor", "generator", "validator"].includes(programRole.value),
 );
 const sourceFile = ref<File>();
-const pastedFilename = ref("main.cpp");
+const programFilename = ref("main.cpp");
+const customFilename = ref(false);
+const bundleEntry = ref("");
+const usingBundle = computed(() => bundle.value && referenceSolution.value);
+const displayedFilename = computed({
+	get: () => (usingBundle.value ? bundleEntry.value : programFilename.value),
+	set: (name: string) => {
+		programFilename.value = name;
+		customFilename.value = true;
+	},
+});
 function checkSourceFile(event: Event) {
 	const input = event.target as HTMLInputElement;
 	sourceFile.value = input.files?.[0];
+	if (sourceFile.value) {
+		programFilename.value = sourceFile.value.name;
+		customFilename.value = false;
+	}
 	const valid = !sourceFile.value || sourceLanguage(sourceFile.value.name);
 	input.setCustomValidity(valid ? "" : "请选择以下后缀的源文件：" + acceptedSourceExtensions);
 	if (!valid) input.reportValidity();
@@ -154,7 +170,7 @@ const roles = {
 	generator: "生成器",
 	AC: "其他正确解",
 	WA: "预期错误解",
-	interactor: "交互器（testlib）",
+	interactor: "交互器",
 	TLE: "预期超时解",
 	RE: "预期运行错误解",
 	PE: "预期格式错误解",
@@ -191,12 +207,12 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 		<div>
 			<span class="meta"
 				>{{ p.number ? "P" + p.number : "未分配题号" }} ·
-				{{ p.revision ? "草稿 r" + p.revision : "草稿" }}</span
+				{{ p.revision ? "草稿 r" + p.revision : "草稿" }}{{ canEdit ? "" : " · 只读" }}</span
 			>
 			<h1>{{ statements[settings.default].title || "未命名题目" }}</h1>
 		</div>
 		<div class="studio-actions">
-			<a class="button" href="/studio">退出</a>
+			<a class="button" href="/studio" data-studio-exit>退出</a>
 			<a class="button" :href="'/studio/' + p.id + '/preview?lang=' + editLanguage"> 预览 </a>
 		</div>
 	</div>
@@ -273,8 +289,9 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 			<section v-show="active === 'statement'" class="sheet">
 				<Form class="work-split" action-name="statement" :revision="p.rev">
 					<div>
-						<h2>编辑题面</h2>
-						<div class="mode-switch" role="group" aria-label="编辑语言">
+						<h2>{{ canEdit ? "编辑题面" : "查看题面" }}</h2>
+						<p class="meta">正文支持 Markdown，可使用列表、表格和代码块。</p>
+						<div class="mode-switch" role="group" aria-label="题面语言">
 							<span
 								v-for="lang in availableLanguages"
 								:key="lang"
@@ -288,7 +305,7 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 									{{ languages[lang] }}
 								</button>
 								<button
-									v-if="!singleStatement"
+									v-if="canEdit && !singleStatement"
 									type="button"
 									class="language-action"
 									:aria-label="'移除' + languageName[lang]"
@@ -299,7 +316,7 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 								</button>
 							</span>
 							<button
-								v-if="singleStatement"
+								v-if="canEdit && singleStatement"
 								type="button"
 								class="language-action"
 								:aria-label="'添加' + languageName[otherLanguage(settings.default)]"
@@ -326,11 +343,13 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 								<input
 									v-if="key === 'title'"
 									:name="lang + '_title'"
+									:readonly="!canEdit"
 									v-model="statements[lang].title"
 								/>
 								<textarea
 									v-else
 									:name="lang + '_' + key"
+									:readonly="!canEdit"
 									v-model="statements[lang][key]"
 								></textarea>
 							</label>
@@ -340,17 +359,19 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 						<h2>题面配置</h2>
 						<AppSelect
 							label="默认语言"
+							:disabled="!canEdit"
 							name="default"
 							v-model="settings.default"
 							:options="availableLanguages.map((value) => ({ value, label: languages[value] }))"
 						/>
 						<AppSelect
 							label="难度"
+							:disabled="!canEdit"
 							name="difficulty"
 							v-model="settings.difficulty"
 							:options="[{ value: '', label: '未分级' }, ...difficulties]"
 						/>
-						<label>标签<input name="tags" v-model="settings.tags" /></label>
+						<label>标签<input :readonly="!canEdit" name="tags" v-model="settings.tags" /></label>
 						<div class="grid">
 							<label
 								>时限（秒）<input
@@ -358,6 +379,7 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 									type="number"
 									min="1"
 									max="10"
+									:readonly="!canEdit"
 									v-model="settings.time" /></label
 							><label
 								>内存（MiB）<input
@@ -365,6 +387,7 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 									type="number"
 									min="32"
 									max="512"
+									:readonly="!canEdit"
 									v-model="settings.memory"
 							/></label>
 						</div>
@@ -380,9 +403,10 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 					:revision="p.rev"
 				>
 					<input type="hidden" name="name" :value="file.name" />{{ file.name }}
-					<button>移除</button>
+					<button v-if="canEdit">移除</button>
 				</Form>
 				<Form
+					v-if="canEdit"
 					:key="formKeys.attachment"
 					action-name="attachment"
 					:revision="p.rev"
@@ -395,7 +419,7 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 			<section v-show="active === 'evaluation'" class="sheet">
 				<h2>评测配置</h2>
 				<Form action-name="evaluation" :revision="p.rev">
-					<fieldset>
+					<fieldset :disabled="!canEdit">
 						<legend>允许的选手语言</legend>
 						<div class="language-options">
 							<label v-for="(label, id) in problemLanguages" :key="id">
@@ -427,25 +451,29 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 							ref="policyInput"
 							name="policy"
 							rows="5"
+							:readonly="!canEdit"
 							v-model="policy"
 							required
 						></textarea>
 					</label>
-					<button
-						class="preset"
-						v-for="(value, name) in presets"
-						:key="name"
-						type="button"
-						@click="policy = value"
-					>
-						载入 {{ name.toUpperCase() }} 模板
-					</button>
+					<template v-if="canEdit">
+						<button
+							class="preset"
+							v-for="(value, name) in presets"
+							:key="name"
+							type="button"
+							@click="policy = value"
+						>
+							载入 {{ name.toUpperCase() }} 模板
+						</button>
+					</template>
 					<label v-if="!answerOnly"
 						>最大运行轮数<input
 							type="number"
 							name="passes"
 							min="1"
 							max="64"
+							:readonly="!canEdit"
 							v-model="settings.passes"
 					/></label>
 					<label v-if="!answerOnly"
@@ -454,6 +482,7 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 							name="roles"
 							min="1"
 							max="16"
+							:readonly="!canEdit"
 							v-model="settings.roles"
 					/></label>
 				</Form>
@@ -463,23 +492,37 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 				<Form action-name="checker" :revision="p.rev" enctype="multipart/form-data">
 					<AppSelect
 						label="答案检查方式"
+						:disabled="!canEdit"
 						name="checker"
 						v-model="settings.checker"
 						:options="[
 							{ value: 'lcmp', label: '逐行比较（行内按词）' },
 							{ value: 'yesno', label: 'YES / NO（忽略大小写）' },
 							...builtinCheckers.slice(2),
-							{ value: 'custom', label: '自定义 C++ testlib checker' },
+							{ value: 'custom', label: '自定义 C++ checker' },
 						]"
 					/>
-					<label>自定义 checker 源文件<input type="file" name="cpp" /></label>
+					<label v-if="canEdit"
+						>自定义 checker 源文件<input
+							type="file"
+							name="cpp"
+							:disabled="settings.checker !== 'custom'"
+					/></label>
 					<label
-						>或粘贴 checker 源码<textarea name="code" rows="4" v-model="settings.code"></textarea>
+						>{{ canEdit ? "或粘贴 checker 源码" : "checker 源码"
+						}}<textarea
+							:readonly="!canEdit"
+							:disabled="settings.checker !== 'custom'"
+							name="code"
+							rows="4"
+							v-model="settings.code"
+						></textarea>
 					</label>
 				</Form>
 				<details>
 					<summary>校验器与 checker 的独立测试</summary>
 					<Form
+						v-if="canEdit"
 						:key="'tool_test-' + (formKeys.tool_test ?? 0)"
 						action-name="tool_test"
 						:revision="p.rev"
@@ -504,17 +547,22 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 						:revision="p.rev"
 					>
 						{{ id }} · {{ test.tool }} · {{ test.expected }}
-						<button name="key" :value="id">删除测试</button>
+						<button v-if="canEdit" name="key" :value="id">删除测试</button>
 					</Form>
 				</details>
 			</section>
 			<section v-show="active === 'programs'" class="sheet">
-				<div class="work-split">
+				<div :class="{ 'work-split': canEdit }">
 					<div>
 						<h2>出题程序</h2>
-						<ProgramTable :programs="d.programs" :roles="roles" :revision="p.rev" />
+						<ProgramTable
+							:can-edit="canEdit"
+							:programs="d.programs"
+							:roles="roles"
+							:revision="p.rev"
+						/>
 					</div>
-					<div class="work-side">
+					<div v-if="canEdit" class="work-side">
 						<h2>添加或更新程序</h2>
 						<Form
 							:key="'program-' + (formKeys.program ?? 0)"
@@ -529,7 +577,20 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 								v-model="programRole"
 								:options="Object.entries(roles).map(([value, label]) => ({ value, label }))"
 							/>
-							<label>程序名（主标程与校验器使用固定名称）<input name="key" /></label>
+							<label
+								>程序名<input
+									name="filename"
+									v-model="displayedFilename"
+									:readonly="usingBundle"
+									placeholder="例如 wrong.cpp"
+									required
+							/></label>
+							<input
+								v-if="customFilename && !usingBundle"
+								type="hidden"
+								name="update_named"
+								value="on"
+							/>
 							<label v-if="referenceSolution"
 								><input type="checkbox" v-model="bundle" /> 按文件名上传参考解（最多 10
 								个）</label
@@ -538,7 +599,7 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 								v-show="bundle && referenceSolution"
 								:disabled="!bundle || !referenceSolution"
 							>
-								<SourceFiles floating-feedback />
+								<SourceFiles v-model:entry="bundleEntry" floating-feedback />
 							</fieldset>
 							<fieldset
 								v-show="!bundle || !referenceSolution"
@@ -551,15 +612,9 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 										:accept="acceptedSourceExtensions"
 										@change="checkSourceFile"
 								/></label>
-								<div v-show="!sourceFile">
-									<label
-										>粘贴源码的文件名<input
-											name="source_name"
-											v-model="pastedFilename"
-											:required="!sourceFile"
-									/></label>
-									<label>或粘贴源码<textarea name="code" rows="5"></textarea></label>
-								</div>
+								<label v-show="!sourceFile"
+									>或粘贴源码<textarea name="code" rows="5"></textarea>
+								</label>
 							</fieldset>
 							<button>加入程序列表</button>
 						</Form>
@@ -571,8 +626,13 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 					<a href="#samples" :aria-current="active === 'samples' ? 'page' : undefined">公共样例</a>
 					<a href="#cases" :aria-current="active === 'cases' ? 'page' : undefined">评测测试点</a>
 				</nav>
-				<SampleEditor ref="sampleEditor" v-show="active === 'samples'" :samples="samples" />
-				<div v-show="active === 'cases'" class="work-split">
+				<SampleEditor
+					:can-edit="canEdit"
+					ref="sampleEditor"
+					v-show="active === 'samples'"
+					:samples="samples"
+				/>
+				<div v-show="active === 'cases'" :class="{ 'work-split': canEdit }">
 					<div>
 						<h2>
 							{{ answerDraft ? "公开输入与标准答案" : "隐藏测试数据" }}
@@ -584,6 +644,7 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 							>
 						</p>
 						<CaseTable
+							:can-edit="canEdit"
 							@error="showNotice"
 							:stage="stage"
 							:cases="d.cases"
@@ -601,7 +662,7 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 							</li>
 						</ul>
 					</div>
-					<div class="work-side">
+					<div v-if="canEdit" class="work-side">
 						<h2>添加测试点</h2>
 						<div class="mode-switch" role="group" aria-label="添加方式">
 							<button
@@ -629,13 +690,17 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 							action-name="zip"
 							:revision="p.rev"
 							enctype="multipart/form-data"
-							><label
-								>ZIP 根目录放置数字编号的 .in 和可选的 .out（如 1.in、1.out）<input
-									required
-									type="file"
-									name="archive" /></label
-							><button>导入 ZIP</button></Form
 						>
+							<label
+								>测试点 ZIP<input required type="file" accept=".zip" name="archive"
+							/></label>
+							<p class="muted">
+								将 1.in、1.out 等文件放在同一目录，.out 可省略。最多 128
+								个文件，单文件解压后限 256 KiB，总计限 4 MiB。
+							</p>
+							<label><input type="checkbox" name="replace" /> 允许替换同编号的已有测试点</label>
+							<button>导入 ZIP</button>
+						</Form>
 
 						<Form
 							v-show="dataMode === 'generate'"
@@ -652,7 +717,8 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 								></textarea>
 							</label>
 							<p class="muted">
-								每行一个测试点：生成器 参数… 整数种子 &gt; 编号。$
+								每行运行一次生成器。目标写编号或 $ 时收取标准输出；写 [7, 8]
+								时，将生成器写出的文件 1、2 分配给测试点 7、8。$
 								取最小空号，含空格的参数用英文双引号括起。
 							</p>
 							<p v-if="generators.length">可用生成器：{{ generators.join("、") }}</p>
@@ -671,7 +737,7 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 					校验器逐点验证公开输入，checker
 					检查标准答案。每个点须提供标准答案或由主标程生成。可在检查器页添加预期错答测试。
 				</p>
-				<Form action-name="verify" :revision="p.rev"><button>验题</button></Form>
+				<Form v-if="canEdit" action-name="verify" :revision="p.rev"><button>验题</button></Form>
 				<h3>验题报告</h3>
 				<p v-if="!reports.length" class="muted">尚无验题报告。</p>
 				<ul v-else class="report-history" aria-label="验题报告">
@@ -679,7 +745,13 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 						<a :href="'/jobs/' + j.id">报告 #{{ j.id }} · r{{ j.revision }}</a>
 						<span :class="verdictClass(j.verdict)">{{ reportStatus(j) }}</span>
 						<Form
-							v-if="!dirty && j.id === currentReport?.id && j.passed && j.state === 'done'"
+							v-if="
+								canEdit &&
+								!dirty &&
+								j.id === currentReport?.id &&
+								j.passed &&
+								j.state === 'done'
+							"
 							action-name="publish"
 							:revision="p.rev"
 						>
@@ -696,7 +768,7 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 							verdictLabel(job.verdict, job.failedCase) ?? job.state
 						}}</span>
 						<Form
-							v-if="job.state === 'done' && job.material"
+							v-if="canEdit && job.state === 'done' && job.material"
 							:target="'/jobs/' + job.id + '/rejudge'"
 							><button>重新评测</button></Form
 						>

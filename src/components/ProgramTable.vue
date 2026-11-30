@@ -4,7 +4,12 @@ import { strToU8, zipSync } from "fflate";
 import { type Draft, type Role } from "../../shared/problem.ts";
 import Form from "./ActionForm.vue";
 
-const props = defineProps<{ programs: Draft["programs"]; roles: Record<Role, string>; revision: number }>();
+const props = defineProps<{
+	canEdit: boolean;
+	programs: Draft["programs"];
+	roles: Record<Role, string>;
+	revision: number;
+}>();
 const openKey = ref<string>();
 const rows = computed(() =>
 	Object.entries(props.programs).map(([key, program]) => {
@@ -64,7 +69,7 @@ function download(row: (typeof rows.value)[number]) {
 							查看
 						</button>
 						<button type="button" @click="download(row)">下载</button>
-						<Form action-name="delete_program" :revision="revision"
+						<Form v-if="canEdit" action-name="delete_program" :revision="revision"
 							><button name="key" :value="row.key">删除</button></Form
 						>
 					</div>

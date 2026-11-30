@@ -47,6 +47,11 @@ export const secret = tx(() => {
 			ALTER TABLE problems ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
 			UPDATE problems SET number=id WHERE published IS NOT NULL OR id IN (SELECT problem FROM contest_problems)`);
 	}
+	// DB MIGRATION：删除题单后保留编号，旧链接始终指向已删除的题单。
+	if (!one("SELECT 1 FROM pragma_table_info('problem_lists') WHERE name='deleted'"))
+		db.exec(
+			"ALTER TABLE problem_lists ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0 CHECK(deleted IN (0,1))",
+		);
 	db.exec(readFileSync(new URL("contest-messages.sql", import.meta.url), "utf8"));
 	db.exec(readFileSync(new URL("problem-numbering.sql", import.meta.url), "utf8"));
 

@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { crc32 } from "node:zlib";
 import yauzl from "yauzl";
 import {
 	builtinCheckers,
@@ -13,7 +14,7 @@ import {
 	type Role,
 } from "../shared/problem.ts";
 import { sampleLines, type PublicSample, type SampleGrouping } from "../shared/sample.ts";
-import { fields, reject, run } from "./store.ts";
+import { fields, ProblemError, reject, run } from "./store.ts";
 
 export const limit = 256 * 1024;
 export function bounded(s: unknown) {
@@ -58,9 +59,48 @@ export function namedSources(uploads: Express.Multer.File[], language: ProblemLa
 	if (!files.some((f) => f.source.trim())) reject("源码为空");
 	return [first, ...files.filter((f) => f !== first)];
 }
+function validKey(s: string) {
+	return typeof s === "string" && /^[A-Za-z0-9_-]{1,48}$/.test(s) && !(s in Object.prototype);
+}
 export function key(s: string) {
-	if (!/^[A-Za-z0-9_-]{1,48}$/.test(s) || s in Object.prototype || !s) reject("编号无效");
+	if (!validKey(s)) reject("编号无效");
 	return s;
+}
+function isFixedProgramName(name: string) {
+	return name === "main" || name === "validator" || name === "interactor";
+}
+function programName(
+	programs: Draft["programs"],
+	role: Role,
+	supplied: string | undefined,
+	filename: string,
+	updateNamed: boolean,
+) {
+	if (isFixedProgramName(role)) return role;
+	if (supplied !== undefined && typeof supplied !== "string") reject("程序名须为文本");
+	const name = supplied?.trim();
+	if (name) {
+		if (!validKey(name))
+			reject("程序名须为 1–48 个英文字母、数字、下划线或短横线，且不能是系统保留名。可留空自动命名。");
+		if (isFixedProgramName(name)) reject("程序名 " + name + " 已保留，可留空自动命名。");
+		return name;
+	}
+
+	const stem = filename.slice(0, filename.lastIndexOf("."));
+	if (
+		updateNamed &&
+		validKey(stem) &&
+		programs[stem]?.role === role &&
+		programs[stem].filename === filename
+	)
+		return stem;
+	const base = validKey(stem) && !isFixedProgramName(stem) ? stem : role.toLowerCase();
+	let id = base;
+	for (let n = 2; Object.hasOwn(programs, id); n++) {
+		const suffix = "-" + n;
+		id = base.slice(0, 48 - suffix.length) + suffix;
+	}
+	return id;
 }
 export function pointNumber(value: string) {
 	if (typeof value !== "string" || !isPointNumber(value)) reject("测试点编号须为不带前导零的正整数");
@@ -70,6 +110,22 @@ function integer(s: string, min: number, max: number) {
 	const n = Number(s);
 	if (!s || !Number.isSafeInteger(n) || n < min || n > max) reject("整数超出范围");
 	return n;
+}
+function generatorSeed(value: string) {
+	if (typeof value !== "string") reject("种子须为有符号 64 位整数");
+	const text = value.trim();
+	if (/^[+-]?\d+$/.test(text)) {
+		const digits = text.replace(/^[+-]?0*/, "") || "0";
+		if (digits.length <= 19) {
+			const seed = BigInt((text.startsWith("-") ? "-" : "") + digits);
+			if (BigInt.asIntN(64, seed) === seed) return seed.toString();
+		}
+	} else {
+		// The original form also accepted alternate numeric spellings for 32-bit seeds.
+		const n = Number(text);
+		if (text && Number.isInteger(n) && n >= -2147483648 && n <= 2147483647) return String(n);
+	}
+	reject("种子须为有符号 64 位整数");
 }
 function generatorTokens(text: string, line: number) {
 	const tokens: string[] = [];
@@ -87,47 +143,58 @@ function generatorTokens(text: string, line: number) {
 	return tokens;
 }
 export async function archive(buffer: Buffer): Promise<Record<string, Point>> {
-	const zip = await new Promise<yauzl.ZipFile>((resolve, fail) =>
-		yauzl.fromBuffer(buffer, { lazyEntries: true }, (e, z) =>
-			e ? fail(new Error("invalid ZIP")) : resolve(z!),
-		),
-	).catch(() => reject("无效 ZIP 文件"));
+	const zip = await yauzl
+		.fromBufferPromise(buffer, { strictFileNames: true })
+		.catch(() => reject("无效 ZIP 文件"));
 	try {
-		if (!zip.entryCount || zip.entryCount > 128) reject("ZIP 限 1–128 个文件");
+		// Allow directory entries and Finder metadata alongside the 128 data files.
+		if (zip.entryCount > 512) reject("ZIP 内条目过多");
 		const points: Record<string, Point> = {};
+		let folder: string | undefined;
+		let count = 0;
 		let total = 0;
-		await new Promise<void>((resolve, fail) => {
-			zip.on("end", resolve)
-				.on("error", fail)
-				.on("entry", async (e: yauzl.Entry) => {
-					try {
-						const m = /^([A-Za-z0-9_-]{1,48})\.(in|out)$/.exec(e.fileName);
-						if (!m || e.uncompressedSize > limit || (total += e.uncompressedSize) > 4 * 1024 ** 2)
-							reject("ZIP 文件名或大小无效");
-						const p = (points[pointNumber(m[1])] ??= { source: "zip" });
-						const part = m[2] as "in" | "out";
-						if (p[part] !== undefined) reject("ZIP 包含同名数据");
-						const stream = await new Promise<NodeJS.ReadableStream>((ok, no) =>
-							zip.openReadStream(e, (err, s) => (err ? no(err) : ok(s!))),
-						);
-						const chunks: Buffer[] = [];
-						let actual = 0;
-						for await (const chunk of stream) {
-							if ((actual += chunk.length) > limit) reject("解压大小超限");
-							chunks.push(Buffer.from(chunk));
-						}
-						p[part] = decode(Buffer.concat(chunks));
-						zip.readEntry();
-					} catch (err) {
-						fail(err);
-					}
-				});
-			zip.readEntry();
-		});
-		if (Object.values(points).some((p) => p.in === undefined)) reject("缺少对应输入");
+		for await (const entry of zip.eachEntry()) {
+			const name = entry.fileName;
+			const parts = name.split("/");
+			const filename = parts.pop()!;
+			if (
+				!filename ||
+				parts.includes("__MACOSX") ||
+				filename === ".DS_Store" ||
+				filename.startsWith("._")
+			)
+				continue;
+			const match = /^([0-9]+)\.(in|out)$/.exec(filename);
+			if (!match || !isPointNumber(match[1]))
+				reject("测试点文件名无效：" + name + "，请使用 1.in、1.out 这样的编号");
+			const parent = parts.join("/");
+			if (folder !== undefined && parent !== folder) reject("测试点文件须放在同一个目录：" + name);
+			folder = parent;
+			if (++count > 128) reject("ZIP 最多包含 128 个测试点文件");
+			if (entry.uncompressedSize > limit) reject(name + " 解压后超过 256 KiB");
+			if ((total += entry.uncompressedSize) > 4 * 1024 ** 2)
+				reject("ZIP 解压后的测试数据总量超过 4 MiB");
+			const point = (points[match[1]] ??= { source: "zip" });
+			const part = match[2] as "in" | "out";
+			if (point[part] !== undefined) reject("ZIP 包含重复测试点文件：" + name);
+			const chunks: Buffer[] = [];
+			const stream = await zip.openReadStreamPromise(entry);
+			for await (const chunk of stream) chunks.push(chunk);
+			const bytes = Buffer.concat(chunks);
+			if (crc32(bytes) !== entry.crc32) reject("ZIP 文件校验失败：" + name);
+			try {
+				point[part] = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+			} catch {
+				reject(name + " 不是有效的 UTF-8 文本");
+			}
+		}
+		if (!count) reject("ZIP 中没有测试点文件");
+		for (const [id, point] of Object.entries(points))
+			if (point.in === undefined) reject("ZIP 缺少与 " + id + ".out 配对的 " + id + ".in");
 		return points;
-	} catch {
-		return reject("ZIP 须使用数字编号.in 和可选的同编号.out，请检查编号、大小及配对");
+	} catch (error) {
+		if (error instanceof ProblemError) throw error;
+		return reject("无法读取测试点 ZIP，请检查压缩包是否损坏或加密");
 	} finally {
 		zip.close();
 	}
@@ -189,7 +256,7 @@ export function edit(
 ) {
 	const add = (id: string, p: Point, replace = false) => {
 		pointNumber(id);
-		if (id in d.cases && !replace) reject("同编号测试点需要明确替换");
+		if (id in d.cases && !replace) reject("同编号测试点 " + id + " 已存在，请确认是否替换");
 		d.cases[id] = p;
 		if (Object.keys(d.cases).length > 200) reject("最多 200 个测试点");
 	};
@@ -239,26 +306,39 @@ export function edit(
 				.filter(Boolean);
 			if (!lines.length || lines.length > 200) reject("请填写 1–200 行生成命令");
 			for (const [i, line] of lines.entries()) {
-				const match = /^(\S+)\s+(.*?)\s*>\s*(\$|[1-9]\d*)$/.exec(line);
+				const match = /^(\S+)\s+(.*?)\s*>\s*(\$|[1-9]\d*|\[[\d$,\s]+\])$/.exec(line);
 				if (!match) reject("第 " + (i + 1) + " 行格式错误");
 				const generator = key(match[1]);
 				if (d.programs[generator]?.role !== "generator") reject("没有生成器 " + generator);
 				const argv = generatorTokens(match[2].trim(), i + 1);
-				const seed = String(integer(argv.pop() ?? "", -2147483648, 2147483647));
+				const seed = generatorSeed(argv.pop() ?? "");
 				if (argv.length > 16 || argv.some((a) => a.length > 100 || a.includes("\0")))
 					reject("生成参数无效");
-				while (Object.hasOwn(d.cases, String(next))) next++;
-				const target = match[3] === "$" ? String(next) : match[3];
-				add(
-					target,
-					{
-						source: "generated",
-						generator,
-						args: argv,
-						seed,
-					},
-					replaceable.delete(target),
-				);
+				const multi = match[3].startsWith("[");
+				const targets = multi
+					? match[3]
+							.slice(1, -1)
+							.split(",")
+							.map((s) => s.trim())
+					: [match[3]];
+				if (targets.length > 200 || targets.some((v) => v !== "$" && !isPointNumber(v)))
+					reject("第 " + (i + 1) + " 行的目标须为测试点编号或 $");
+				const batch = multi ? randomUUID() : undefined;
+				for (const [index, value] of targets.entries()) {
+					while (Object.hasOwn(d.cases, String(next))) next++;
+					const target = value === "$" ? String(next) : value;
+					add(
+						target,
+						{
+							source: "generated",
+							generator,
+							args: argv,
+							seed,
+							...(batch && { batch, outputIndex: index + 1 }),
+						},
+						replaceable.delete(target),
+					);
+				}
 			}
 			break;
 		}
@@ -275,7 +355,12 @@ export function edit(
 				else reject("默认语言须为已提供的题面语言");
 			}
 			for (const lang of ["zh", "en"] as const)
-				d[lang] = Object.fromEntries(fields.map((k) => [k, bounded(f[lang + "_" + k] ?? "").trim()]));
+				d[lang] = Object.fromEntries(
+					fields.map((k) => {
+						const value = bounded(f[lang + "_" + k] ?? "");
+						return [k, k === "title" || !value.trim() ? value.trim() : value];
+					}),
+				);
 			Object.assign(d, {
 				default: f.default,
 				tags: bounded(f.tags),
@@ -288,7 +373,7 @@ export function edit(
 			updateSample(d, f);
 			break;
 		case "zip":
-			for (const [id, p] of Object.entries(zip!)) add(id, p);
+			for (const [id, p] of Object.entries(zip!)) add(id, p, f.replace === "on");
 			break;
 		case "generate": {
 			// Parameters are JSON strings, passed as separate argv elements without a shell.
@@ -310,7 +395,7 @@ export function edit(
 					source: "generated",
 					generator: key(f.generator),
 					args,
-					seed: String(integer(f.seed, -2147483648, 2147483647)),
+					seed: generatorSeed(f.seed),
 				},
 				f.replace === "on",
 			);
@@ -385,23 +470,27 @@ export function edit(
 				].includes(role)
 			)
 				reject("无效程序用途");
-			const id = ["main", "validator", "interactor"].includes(role) ? role : key(f.key);
-			if (["main", "validator", "interactor"].includes(id) && id !== role) reject("程序名保留");
+			let program: Draft["programs"][string];
 			if (sources?.length) {
 				if (files.cpp || f.code?.trim() || ["interactor", "validator", "generator"].includes(role))
 					reject("多文件上传用于一份参考解");
 				const language = sourceLanguage(f.entry);
 				if (!language) reject("请选择参考解的入口文件");
 				const [main, ...extraFiles] = namedSources(sources, language, f.entry);
-				d.programs[id] = { role, language, filename: main.name, code: main.source, extraFiles };
+				program = { role, language, filename: main.name, code: main.source, extraFiles };
 			} else {
 				const code = files.cpp ? decode(files.cpp.buffer) : bounded(f.code);
 				if (!code.trim()) reject("源码为空");
-				const filename = files.cpp ? files.cpp.originalname : f.source_name;
+				const filename = f.filename ?? files.cpp?.originalname ?? f.source_name;
 				const language =
-					sourceLanguage(filename) ?? reject("出题程序仅支持这些后缀：" + acceptedSourceExtensions);
-				d.programs[id] = { role, code, language, filename };
+					sourceLanguage(filename) ??
+					reject("程序名须包含有效的源文件名和后缀：" + acceptedSourceExtensions);
+				if (files.cpp && sourceLanguage(files.cpp.originalname) !== language)
+					reject("程序名与上传文件的语言后缀须一致");
+				program = { role, code, language, filename };
 			}
+			const id = programName(d.programs, role, f.key, program.filename, f.update_named === "on");
+			d.programs[id] = program;
 			if (Object.keys(d.programs).length > 16) reject("最多 16 份程序");
 			break;
 		}

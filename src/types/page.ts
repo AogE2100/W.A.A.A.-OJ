@@ -26,7 +26,17 @@ type Job = {
 	version: number;
 	kind: string;
 };
+export type ValidatorInsights = {
+	reported: number;
+	expected: number;
+	partial: boolean;
+	bounds: { name: string; low: string; high: string; lowHit: string; highHit: string }[];
+	features: { name: string; hit: string }[];
+	variables?: string[];
+	markup: { point: string; groups: number; ids?: number[] }[];
+};
 type Result = {
+	insights?: ValidatorInsights;
 	verdict?: string;
 	failedCase?: string;
 	detail?: string;
@@ -173,9 +183,17 @@ export type Pages = {
 	account: { mode: string; loginRequired: boolean };
 	admin: { users: User[] };
 	author: {
-		problems: { id: number; number: number | null; rev: number; title: string; modifiedAt: number }[];
+		problems: {
+			id: number;
+			number: number | null;
+			rev: number;
+			title: string;
+			modifiedAt: number;
+			canEdit: number;
+		}[];
 	};
 	studio: {
+		canEdit: boolean;
 		p: Problem & { rev: number; revision: number };
 		d: Draft;
 		submissions: {

@@ -3,6 +3,9 @@
 #include "files.hpp"
 #include "isolate.hpp"
 #include "scoring.hpp"
+#include "tool_sources.hpp"
+#include "validator_report.hpp"
+#include <functional>
 #include <optional>
 #include <regex>
 #include <set>
@@ -111,10 +114,17 @@ struct Program {
 	Language lang;
 	fs::path artifact;
 	Execution build;
+	std::string testset;
 };
 
+void write_file(const fs::path& file, const std::string& content) {
+	std::ofstream out(file, std::ios::binary);
+	out.exceptions(std::ios::failbit | std::ios::badbit);
+	out.write(content.data(), static_cast<std::streamsize>(content.size()));
+}
+
 Program build(Language lang, const fs::path& source, const fs::path& root,
-			  const fs::path& testlib = {}, const Json& files = nullptr) {
+			  const fs::path& testlib = {}, const Json& files = nullptr, bool author_headers = false) {
 	Box box(root);
 	const bool python_files = !files.is_null() && lang.source == "main.py";
 	if (files.is_null()) {
@@ -158,6 +168,13 @@ Program build(Language lang, const fs::path& source, const fs::path& root,
 			lang.run.back() = entry;
 		}
 	}
+	if (author_headers && lang.source == "main.cpp") {
+		for (const auto& [name, source_text] : csitest_sources::headers) {
+			auto target = box.work / name;
+			fs::create_directories(target.parent_path());
+			write_file(target, source_text);
+		}
+	}
 	if (!testlib.empty()) {
 		fs::copy_file(testlib, box.work / "upstream-testlib.h");
 		std::ofstream header(box.work / "testlib.h");
@@ -168,6 +185,22 @@ namespace {
 struct WaaaTestlibLimits {
 	WaaaTestlibLimits() {
 		inf.maxFileSize = ouf.maxFileSize = ans.maxFileSize = size_t{8} << 30;
+		if (std::getenv("CATSILICIDE_POLYGON_REPORTS")) {
+			validator.setTestOverviewLogFileName("testlib-overview.log");
+			validator.setTestMarkupFileName("testlib-markup.bin");
+		} else if (std::getenv("CATSILICIDE_OBSERVE")) {
+			if (auto* request = std::fopen("testlib-observe", "wb")) std::fclose(request);
+		}
+		if (const char* name = std::getenv("CATSILICIDE_GROUP")) {
+			validator.setGroup(name);
+			checker.setGroup(name);
+			__testlib_group = name;
+		}
+		if (const char* name = std::getenv("CATSILICIDE_TESTSET")) {
+			validator.setTestset(name);
+			checker.setTestset(name);
+			__testlib_testset = name;
+		}
 	}
 } waaa_testlib_limits;
 }
@@ -187,16 +220,27 @@ struct WaaaTestlibLimits {
 			copy_artifact(box.work / lang.artifact, artifact);
 		}
 	}
-	return {std::move(lang), artifact, result};
+	return {std::move(lang), artifact, result, {}};
 }
 
-Execution run_program(const Program& program, const fs::path& input, const fs::path& root, Limits limits,
-					  const std::vector<std::string>& arguments = {}) {
-	Box box(root);
+Execution run_in_box(Box& box, const Program& program, const fs::path& input, const fs::path& root,
+					 Limits limits, const std::vector<std::string>& arguments) {
+	box.testset = program.testset;
 	copy_artifact(program.artifact, box.work / program.lang.artifact);
 	auto command = program.lang.run;
 	command.insert(command.end(), arguments.begin(), arguments.end());
 	return box.run(command, limits, input, root / "stdout", root / "stderr");
+}
+
+Execution run_program(const Program& program, const fs::path& input, const fs::path& root, Limits limits,
+					  const std::vector<std::string>& arguments = {},
+					  const std::function<void(const fs::path&)>& observe = {}, const std::string& group = {}) {
+	Box box(root);
+	box.group = group;
+	box.observe_validator = bool(observe);
+	auto result = run_in_box(box, program, input, root, limits, arguments);
+	if (observe && result.status == "OK") observe(box.work);
+	return result;
 }
 
 Json testlib_result(const Execution& r, const fs::path& root) {
@@ -234,8 +278,10 @@ void bind_data(Box& box, const fs::path& dir, const std::map<std::string, fs::pa
 }
 
 Json check(const Program& checker, const fs::path& input, const fs::path& output, const fs::path& answer,
-		   const fs::path& root, const fs::path& feedback = {}) {
+		   const fs::path& root, const std::string& group = {}, const fs::path& feedback = {}) {
 	Box box(root);
+	box.testset = checker.testset;
+	box.group = group;
 	copy_artifact(checker.artifact, box.work / "checker");
 	bind_data(box, root / "data", {{"input", input}, {"output", output}, {"answer", answer}});
 	if (!feedback.empty() && fs::exists(feedback))
@@ -277,7 +323,7 @@ struct Task {
 
 Json execute_point(const Program& solution, const Task& task, const fs::path& input,
 				   const fs::path& answer, const fs::path& root, Limits limits, fs::path& output,
-				   const std::string& case_id, bool generate = false) {
+				   const std::string& case_id, const std::string& group, bool generate = false) {
 	limits.output_kib = std::max<int>(
 		limits.output_kib, std::min<uintmax_t>(uintmax_t{8} << 20, fs::file_size(answer) / 1024 + 1024));
 	Json row;
@@ -292,6 +338,8 @@ Json execute_point(const Program& solution, const Task& task, const fs::path& in
 			args.push_back(std::to_string(pass));
 		if (task.interactor) {
 			Box manager(dir / "interactor");
+			manager.testset = task.interactor->testset;
+			manager.group = group;
 			std::vector<std::unique_ptr<Box>> boxes;
 			std::vector<Box*> participants;
 			std::vector<std::vector<std::string>> commands;
@@ -359,7 +407,7 @@ Json execute_point(const Program& solution, const Task& task, const fs::path& in
 		}
 		bool next = false;
 		if (row.at("verdict") == "OK" && (!generate || task.passes > 1)) {
-			auto checked = check(*task.checker, input, output, answer, dir / "check",
+			auto checked = check(*task.checker, input, output, answer, dir / "check", group,
 								 task.passes > 1 ? root / "feedback" : fs::path{});
 			row["checker"] = checked;
 			row["verdict"] = checked.at("verdict");
@@ -413,7 +461,7 @@ Json judge(const Json& request, const fs::path& root) {
 		}
 	}
 	auto checker = build(published_tool(request, "cpp"), request.at("checker").get<std::string>(),
-						 root / "checker-build", request.at("testlib").get<std::string>());
+						 root / "checker-build", request.value("testlib", ""), nullptr, true);
 	result["checkerBuild"] = record(checker.build);
 	if (checker.build.status != "OK") {
 		result["verdict"] = "JE";
@@ -431,7 +479,7 @@ Json judge(const Json& request, const fs::path& root) {
 	if (request.contains("interactor")) {
 		task.interactor = build(published_tool(request, request.value("interactorLanguage", "cpp")),
 								request.at("interactor").get<std::string>(),
-								root / "interactor-build", request.at("testlib").get<std::string>());
+								root / "interactor-build", request.value("testlib", ""), nullptr, true);
 		result["interactorBuild"] = record(task.interactor->build);
 		if (task.interactor->build.status != "OK") {
 			result["verdict"] = "JE";
@@ -444,6 +492,8 @@ Json judge(const Json& request, const fs::path& root) {
 	waaa::Policy policy;
 	if (request.contains("policy"))
 		policy = waaa::Policy::load(request.at("policy").get<std::string>(), cases);
+	checker.testset = policy.testset;
+	if (task.interactor) task.interactor->testset = policy.testset;
 	result["showPerformance"] = policy.show_performance;
 	result["cases"] = Json::array();
 	std::string verdict = "AC";
@@ -476,10 +526,10 @@ Json judge(const Json& request, const fs::path& root) {
 						empty.exceptions(std::ios::failbit | std::ios::badbit);
 						row["missingOutput"] = true;
 					}
-					row["checker"] = check(checker, input, output, answer, point_root / "check");
+					row["checker"] = check(checker, input, output, answer, point_root / "check", policy.group_for(id));
 					row["verdict"] = row["checker"].at("verdict");
 				} else {
-					row.update(execute_point(*contestant, task, input, answer, point_root, limits, output, id));
+					row.update(execute_point(*contestant, task, input, answer, point_root, limits, output, id, policy.group_for(id)));
 				}
 
 				if (row["verdict"] == "POINTS" &&
@@ -519,12 +569,6 @@ Json judge(const Json& request, const fs::path& root) {
 }
 
 namespace {
-void write_file(const fs::path& file, const std::string& content) {
-	std::ofstream out(file, std::ios::binary);
-	out.exceptions(std::ios::failbit | std::ios::badbit);
-	out.write(content.data(), static_cast<std::streamsize>(content.size()));
-}
-
 std::string read_file(const fs::path& path, size_t limit) {
 	std::ifstream in(path, std::ios::binary);
 	if (!in)
@@ -565,9 +609,12 @@ void freeze_file(Json& point, const std::string& field, const fs::path& path, co
 		throw std::invalid_argument("file exceeds 8 GiB");
 	if (size <= 262144) {
 		auto bytes = read_file(path, size);
+		if (bytes.size() != size) throw std::runtime_error("incomplete generated file");
 		try {
 			static_cast<void>(Json(bytes).dump());
 			point[field] = std::move(bytes);
+			point.erase(field + "File");
+			point.erase(field + "Bytes");
 			return;
 		} catch (const Json::type_error&) { /* Binary files require an external reference. */
 		}
@@ -579,9 +626,68 @@ void freeze_file(Json& point, const std::string& field, const fs::path& path, co
 		throw std::runtime_error("cannot create frozen data");
 	close(fd);
 	fs::copy_file(path, pattern, fs::copy_options::overwrite_existing);
+	fs::permissions(pattern, fs::perms::owner_read | fs::perms::owner_write);
 	point[field + "File"] = "generated/" + fs::path(pattern).filename().string();
 	point[field + "Bytes"] = size;
 	point.erase(field);
+}
+
+struct GenerationFailure {
+	std::string point, status, detail;
+};
+
+// A batch identity belongs to one command, even if another command has identical argv.
+// Only the ordinal is used as a filename. The public point number can be reordered.
+std::optional<GenerationFailure> generate_points(const Program& generator, Json& cases,
+		const std::string& first, bool trial, const fs::path& dir, const fs::path& store,
+		Limits limits, uintmax_t& generated_bytes, const waaa::Policy& policy) {
+	const auto& plan = cases.at(first);
+	const bool multi = plan.contains("batch");
+	auto args = plan.at("args").get<std::vector<std::string>>();
+	args.push_back(plan.at("seed"));
+	limits.output_kib = file_limit / 1024;
+	Box box(dir);
+	box.group = policy.group_for(first);
+	if (multi) {
+		// One invocation can write files for several groups, even during a single-point trial.
+		for (const auto& [id, point] : cases.items()) {
+			if (point.contains("batch") && point.at("batch") == plan.at("batch") && policy.group_for(id) != box.group) {
+				box.group.clear();
+				break;
+			}
+		}
+	}
+	auto run = run_in_box(box, generator, "/dev/null", dir, limits, args);
+	if (run.status != "OK") return GenerationFailure{first, run.status, read_file(dir / "stderr", 2048)};
+
+	std::map<int, std::string> outputs;
+	if (multi) {
+		for (const auto& [id, point] : cases.items()) {
+			if (trial && id != first) continue;
+			if (!point.contains("batch") || point.at("batch") != plan.at("batch")) continue;
+			auto index = point.at("outputIndex").get<int>();
+			if (index < 1 || index > 200 || !outputs.emplace(index, id).second ||
+				point.at("source") != "generated" || point.at("generator") != plan.at("generator") ||
+				point.at("args") != plan.at("args") || point.at("seed") != plan.at("seed"))
+				throw std::invalid_argument("invalid batch generation plan");
+		}
+	} else outputs.emplace(0, first);
+
+	auto file_for = [&](int index) { return index ? box.work / std::to_string(index) : dir / "stdout"; };
+	for (const auto& [index, id] : outputs) {
+		const auto input = file_for(index);
+		std::error_code error;
+		if (!fs::is_regular_file(fs::symlink_status(input, error)))
+			return GenerationFailure{id, "缺少生成文件", "需要普通文件 " + input.filename().string()};
+		const auto size = fs::file_size(input, error);
+		if (error || access(input.c_str(), R_OK) != 0) return GenerationFailure{id, "生成文件不可读", input.filename().string()};
+		if (size > file_limit || size > dataset_limit - generated_bytes)
+			return GenerationFailure{id, "生成数据超限", "单文件最多 8 GiB，整题最多 20 GiB"};
+		generated_bytes += size;
+	}
+	for (const auto& [index, id] : outputs)
+		freeze_file(cases.at(id), "in", file_for(index), store);
+	return std::nullopt;
 }
 
 fs::path checker_source(const Json& draft, const fs::path& root, const fs::path& vendor) {
@@ -589,8 +695,15 @@ fs::path checker_source(const Json& draft, const fs::path& root, const fs::path&
 	auto kind = cfg.at("kind").get<std::string>();
 	static const std::set<std::string> allowed = {"lcmp", "yesno", "nyesno", "wcmp",  "fcmp",  "icmp",
 												  "ncmp", "uncmp", "dcmp",	 "rcmp4", "rcmp6", "rcmp9"};
-	if (allowed.count(kind))
-		return vendor / "checkers" / (kind + ".cpp");
+	if (allowed.count(kind)) {
+		if (!draft.contains("authorLibrary")) return vendor / "checkers" / (kind + ".cpp");
+		if (draft.at("authorLibrary") != "catsilicide-1") throw std::invalid_argument("unknown author library");
+		write_file(root / "checker.cpp",
+			"#include \"csitest.hpp\"\nint main(int argc, char** argv) {\n"
+			"	return csitest::check(argc, argv, [](auto&, auto& out, auto& ans) {\n"
+			"		return csitest::compare(\"" + kind + "\", out, ans);\n	});\n}\n");
+		return root / "checker.cpp";
+	}
 	if (kind != "custom")
 		throw std::invalid_argument("unknown checker");
 	write_file(root / "checker.cpp", cfg.at("code"));
@@ -608,7 +721,12 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, boo
 						{"actual", actual},
 						{"detail", detail}});
 	};
-	auto report = [&](bool passed) -> Json { return {{"passed", passed}, {"rows", rows}}; };
+	waaa::ValidatorReport insights;
+	auto report = [&](bool passed) {
+		Json result = {{"passed", passed}, {"rows", rows}};
+		insights.attach(result, root, trial ? 1 : draft.at("cases").size());
+		return result;
+	};
 	const auto& programs = draft.at("programs");
 	const auto trial_point = trial ? draft.at("trialPoint").get<std::string>() : "";
 	const auto language = draft.at("default").get<std::string>();
@@ -637,8 +755,9 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, boo
 			"在「出题程序」添加参考解，例如用途选「预期错误解」（WA）。也可使用预期 RE、TLE、PE 或 POINTS 的解。");
 	if (!rows.empty())
 		return report(false);
+	const auto legacy = fs::is_regular_file(vendor / "testlib.h") ? vendor / "testlib.h" : fs::path{};
 	auto checker = build(author_language("cpp"), checker_source(draft, root, vendor), root / "checker-build",
-						 vendor / "testlib.h");
+						 legacy, nullptr, true);
 	if (checker.build.status != "OK") {
 		row("checker", "编译", "OK", checker.build.status,
 			read_file(root / "checker-build/stderr", 2048));
@@ -663,7 +782,7 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, boo
 			}
 		}
 		auto program = build(author_language(p.at("language").get<std::string>()), dir / "source", dir / "build",
-							 files.is_null() ? vendor / "testlib.h" : fs::path{}, files);
+							 files.is_null() ? legacy : fs::path{}, files, true);
 		if (program.build.status != "OK") {
 			row(id, "编译", "OK", program.build.status, read_file(dir / "build/stderr", 2048));
 			return report(false);
@@ -684,8 +803,6 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, boo
 		row("提交答案", "配置", "逐点检查答案", "请移除交互器并使用单角色单轮评测");
 		return report(false);
 	}
-	if (bins.count("interactor"))
-		task.interactor = bins.at("interactor");
 	waaa::Policy policy;
 	if (draft.contains("policy")) {
 		write_file(root / "policy.yaml", draft.at("policy"));
@@ -696,6 +813,12 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, boo
 			return report(false);
 		}
 	}
+	checker.testset = policy.testset;
+	for (auto& [id, bin] : bins) {
+		const auto& role = programs.at(id).at("role");
+		if (role == "validator" || role == "generator" || role == "interactor") bin.testset = policy.testset;
+	}
+	if (bins.count("interactor")) task.interactor = bins.at("interactor");
 	Limits limits{draft.at("time"), 2 * draft.at("time").get<double>() + 1, draft.at("memory"), 8192,
 				  64};
 	size_t test_number = 0;
@@ -705,10 +828,12 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, boo
 		fs::create_directory(dir);
 		write_file(dir / "input", t.at("input"));
 		auto tool = t.at("tool").get<std::string>(), expected = t.at("expected").get<std::string>();
-		std::string actual;
+		std::string actual, detail;
 		if (tool == "validator") {
 			auto r = run_program(bins.at("validator"), dir / "input", dir / "run", limits);
-			actual = r.status == "OK" ? "VALID" : (r.status == "RE" && !r.signal) ? "INVALID" : r.status;
+			actual = r.status == "OK" ? "VALID" :
+				(r.status == "RE" && !r.signal && r.exit_code != 70) ? "INVALID" : r.status;
+			if (r.status != "OK") detail = read_file(dir / "run/stderr", 2048);
 		} else {
 			write_file(dir / "answer", t.at("answer"));
 			write_file(dir / "output", t.at("output"));
@@ -720,13 +845,14 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, boo
 				std::abs(r["points"].get<double>() - t.at("points").get<double>()) > 1e-8)
 				actual = "POINTS " + std::to_string(r["points"].get<double>());
 		}
-		row(tool, id, expected, actual);
+		row(tool, id, expected, actual, detail);
 		if (expected != actual)
 			return report(false);
 	}
 	std::vector<std::pair<std::string, fs::path>> points;
 	size_t point_number = 0;
-	uintmax_t bytes = 0;
+	uintmax_t bytes = 0, generated_bytes = 0;
+	std::set<std::string> generated_batches;
 	std::vector<std::string> ids;
 	for (const auto& item : draft.at("cases").items())
 		ids.push_back(item.key());
@@ -741,27 +867,52 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, boo
 		auto dir = root / ("case-" + std::to_string(++point_number));
 		fs::create_directory(dir);
 		points.emplace_back(key, dir);
-		if (point.at("source") == "generated") {
+		if (point.at("source") == "generated" &&
+			(!point.contains("batch") || generated_batches.insert(point.at("batch").get<std::string>()).second)) {
 			auto gen = point.at("generator").get<std::string>();
 			if (!programs.contains(gen) || programs.at(gen).at("role") != "generator") {
 				row(gen, key, "生成输入", "生成器缺失");
 				return report(false);
 			}
-			auto args = point.at("args").get<std::vector<std::string>>();
-			args.push_back(point.at("seed"));
-			auto gen_limits = limits;
-			gen_limits.output_kib = file_limit / 1024;
-			auto r = run_program(bins.at(gen), "/dev/null", dir / "generate", gen_limits, args);
-			if (r.status != "OK") {
-				row(gen, key, "OK", r.status);
+			auto failed = generate_points(bins.at(gen), draft.at("cases"), key, trial, dir / "generate",
+										  store, limits, generated_bytes, policy);
+			if (failed) {
+				row(gen, failed->point, "生成输入", failed->status, failed->detail);
 				return report(false);
 			}
-			freeze_file(point, "in", dir / "generate/stdout", store);
 		}
 		materialize(point, "in", dir / "input", store);
-		auto valid = run_program(bins.at("validator"), dir / "input", dir / "validate", limits);
+		const auto& validator = bins.at("validator");
+		const auto group = policy.group_for(key);
+		std::vector<std::string> validator_args;
+		if (!group.empty()) validator_args = {"--group", group};
+		bool upstream_reports = false;
+		auto valid = run_program(validator, dir / "input", dir / "validate", limits, validator_args,
+			[&](const fs::path& work) {
+				upstream_reports = fs::is_regular_file(fs::symlink_status(work / "testlib-observe"))
+					&& !fs::exists(fs::symlink_status(work / "catsilicide-observations"));
+				if (!upstream_reports) insights.collect(work / "catsilicide-observations", dir, key, point_number);
+			}, group);
+		if (upstream_reports) {
+			// Upstream copies the entire input history to serialize Markup. Keep its resource use
+			// outside the run that decides whether the input is valid.
+			const auto diagnostics = dir / "observations";
+			try {
+				Box box(diagnostics);
+				box.polygon_reports = true;
+				box.group = group;
+				auto diagnostic_limits = limits;
+				const auto max_markup = waaa::ValidatorReport::markup_limit(fs::file_size(dir / "input"));
+				diagnostic_limits.output_kib = std::max<int>(limits.output_kib, (max_markup + 1023) / 1024);
+				auto observed = run_in_box(box, validator, dir / "input", diagnostics, diagnostic_limits, validator_args);
+				if (observed.status == "OK") insights.collect_polygon(box.work, dir, key, point_number);
+				else insights.incomplete();
+			} catch (const std::runtime_error&) {
+				insights.incomplete();
+			}
+		}
 		if (valid.status != "OK") {
-			row("validator", key, "OK", valid.status == "RE" ? "输入非法" : valid.status,
+			row("validator", key, "OK", valid.status == "RE" && !valid.signal && valid.exit_code != 70 ? "输入非法" : valid.status,
 				read_file(dir / "validate/stderr", 2048));
 			return report(false);
 		}
@@ -771,7 +922,7 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, boo
 		else
 			write_file(dir / "answer", "");
 		if (answers && has_answer && !bins.count("main")) {
-			auto checked = check(checker, dir / "input", dir / "answer", dir / "answer", dir / "official-check");
+			auto checked = check(checker, dir / "input", dir / "answer", dir / "answer", dir / "official-check", group);
 			auto verdict = checked.at("verdict").get<std::string>();
 			bool full = verdict == "AC" || (verdict == "POINTS" && !policy.groups.empty() && checked.at("points") == policy.raw_maximum);
 			row("checker", key, "标准答案获满分", verdict);
@@ -784,7 +935,7 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, boo
 			reference_limits.output_kib = file_limit / 1024;
 			fs::path output;
 			auto reference = execute_point(bins.at("main"), task, dir / "input", dir / "answer",
-										   dir / "reference", reference_limits, output, key, true);
+										   dir / "reference", reference_limits, output, key, group, true);
 			if (reference["verdict"] != "OK" && reference["verdict"] != "AC" &&
 				!(reference["verdict"] == "POINTS" && reference["checker"]["points"] == policy.raw_maximum &&
 				  !policy.groups.empty())) {
@@ -809,13 +960,15 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, boo
 		if (role == "generator" || role == "validator" || role == "interactor")
 			continue;
 		const std::string expected = role == "main" ? "AC" : role;
+		const bool expects_partial = expected == "POINTS";
+		Json scored_cases = Json::array();
 		std::string overall = "AC";
 		++program_number;
 		for (const auto& [key, dir] : points) {
 			auto run_root = dir / ("reference-" + std::to_string(program_number));
 			fs::path output;
 			auto r = execute_point(bins.at(id), task, dir / "input", dir / "answer", run_root, limits,
-								   output, key);
+								   output, key, policy.group_for(key));
 			auto actual = r.at("verdict").get<std::string>();
 			std::string detail;
 			if (r.contains("checker")) {
@@ -837,8 +990,15 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, boo
 			}
 			if (actual == "POINTS" && policy.groups.empty())
 				actual = "JE";
-			row(id, key, expected, actual, detail);
-			if (actual == "JE" || overall == "AC" || (actual != "AC" && overall == expected))
+			row(id, key, expects_partial ? "按整题得分判定" : expected, actual, detail);
+			if (expects_partial) {
+				if (actual == "JE") overall = "JE";
+				if (!trial && !policy.groups.empty()) {
+					Json point = {{"id", key}, {"verdict", actual}};
+					if (actual == "POINTS") point["checker"]["points"] = r.at("checker").at("points");
+					scored_cases.push_back(std::move(point));
+				}
+			} else if (actual == "JE" || overall == "AC" || (actual != "AC" && overall == expected))
 				overall = actual;
 		}
 		if (trial) {
@@ -846,7 +1006,24 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, boo
 				passed = false;
 			continue;
 		}
-		row(id, "整题", expected, overall, expected == "WA" && overall == "AC" ? "覆盖不足" : "");
+		std::string detail;
+		if (expects_partial && overall != "JE") {
+			if (policy.groups.empty()) {
+				overall = "未配置计分";
+				detail = "预期部分分解需要在评测 YAML 中配置 scoring。";
+			} else {
+				const auto scoring = policy.score(scored_cases);
+				const auto score = scoring.at("score").get<double>();
+				const auto maximum = scoring.at("maximum").get<double>();
+				if (score == maximum) overall = "AC";
+				else if (score > 0 && score < maximum) overall = "POINTS";
+				else overall = "零分";
+				detail = "整题得分 " + scoring.at("score").dump() + " / " + scoring.at("maximum").dump();
+			}
+		} else if (expected == "WA" && overall == "AC") {
+			detail = "覆盖不足";
+		}
+		row(id, "整题", expected, overall, detail);
 		if (overall != expected)
 			passed = false;
 	}
@@ -857,6 +1034,7 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, boo
 Json evaluate_site_job(const std::string& kind, Json draft, const Json& payload, const fs::path& root,
 					   const fs::path& vendor, Json& verified) {
 	if (kind == "verify" || kind == "trial") {
+		draft["authorLibrary"] = "catsilicide-1";
 		auto report = verify_draft(draft, root, vendor, kind == "trial");
 		if (kind == "verify" && report.at("passed").get<bool>()) {
 			draft["authorToolchain"] = author_profile;
@@ -887,7 +1065,7 @@ Json evaluate_site_job(const std::string& kind, Json draft, const Json& payload,
 	} else {
 		request["authorToolchain"] = draft.at("authorToolchain");
 		request["checker"] = checker_source(draft, root, vendor).string();
-		request["testlib"] = (vendor / "testlib.h").string();
+		if (fs::is_regular_file(vendor / "testlib.h")) request["testlib"] = (vendor / "testlib.h").string();
 		request["roles"] = draft.value("roles", 1);
 		request["passes"] = draft.value("passes", 1);
 		if (draft.at("programs").contains("interactor")) {

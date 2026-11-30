@@ -26,6 +26,45 @@ feedback:
     showPerformance: false
 ```
 
+可选的 `evaluation.testset` 给这一版数据命名，例如 `testset: finals`。名称为 1–128 字节且不能包含控制字符。生成器、输入校验器、checker 和交互器可通过 `csitest::testset()` 读取；未指定时该接口返回 `tests`。其他语言可读取环境变量 `CATSILICIDE_TESTSET`。使用随包提供的上游 testlib 时，显式配置的名称也可通过 `validator.testset()`、`checker.testset()` 或 `getTestset()` 读取。单点测试和工具专项测试使用当前草稿的配置。正式评测使用提交绑定的版本，选手程序没有这个环境变量。
+
+### 按子任务校验输入
+
+计分题直接复用 `scoring.groups` 中的测试点归属。每个组的 `id` 就是 validator 读到的组名，也是 `requires` 引用的标识。
+
+```yaml
+evaluation:
+    stop: never
+scoring:
+    groups:
+        - { id: small, points: 30, method: min, cases: [1, 2] }
+        - { id: full, points: 70, method: min, cases: [3], requires: [small] }
+```
+
+普通 ICPC 题可以在 `evaluation.groups` 中按测试点编号分组。未列出的点使用空组名。例如，下面的配置只让 1、2 号点接受小数据约束。
+
+```yaml
+evaluation:
+    stop: first-failure
+    groups:
+        small: [1, 2]
+```
+
+```cpp
+#include "csitest.hpp"
+
+int main() {
+	return csitest::validate([](csitest::input& in) {
+		in.integer("n", 1, csitest::group() == "small" ? 1000 : 200000);
+		in.newline();
+	});
+}
+```
+
+组名作用于整个测试文件。可用 `cases: "*"` 或 `small: "*"` 指定全部测试点。一个测试点最多属于一组，未知点号或重复归属会使验题失败。计分题的每个点都要归组。
+
+单点测试和整题验题都会向有组名的 validator 传入两个参数 `--group` 和组名。原版 testlib 在 `registerValidation(argc, argv)` 后可读 `validator.group()`。其他语言也可读取环境变量 `CATSILICIDE_GROUP`。生成器、checker 和交互器同样可以读取当前组名。一次生成多个文件时，生成器取得所有目标点共有的组名，跨组时取得空串。独立的工具专项测试没有关联点号，组名也为空。正式评测读取提交绑定版本的 YAML，选手程序无法读取该环境变量。
+
 题库练习始终展示实际运行过的选手代码的性能摘要。编译失败或只检查答案文件时没有选手运行数据。比赛读取开赛用题锁定版本的策略。OI 和 IOI 模板控制按点或分组计分，校赛榜使用 ICPC 规则。判定速查、自测、交互通信与多轮协议详见[站内评测说明](../src/help/judging.html)；可直接载入的原文在[模板目录](../judge/presets)。
 
 ## 独立运行一次评测
@@ -48,14 +87,16 @@ console.log(readFileSync(join(dir, "result", report.outputFile), "utf8").trim())
 JS
 ```
 
-自测成功的判定为 `OK`，这个示例输出 `49`。正式判题模式 `batch` 还要提供 `checker`、`testlib` 及以点号索引的 `cases`，各点包含 `input` 与 `answer` 文件路径。完整请求示例见[原生集成用例](../judge/test_native.py)。使用评测分包时，可执行文件位于解包目录的 `judge/bin/catsilicide`。
+自测成功的判定为 `OK`，这个示例输出 `49`。正式判题模式 `batch` 还要提供 `checker` 及以点号索引的 `cases`，各点包含 `input` 与 `answer` 文件路径。使用上游头文件的自定义程序还需提供 `testlib` 路径；自研库随 worker 提供。完整请求示例见[原生集成用例](../judge/test_native.py)。使用评测分包时，可执行文件位于解包目录的 `judge/bin/catsilicide`。
 
 ## 复用组件与分发
 
-| 组件        | 上游负责                                                            | 本项目负责                                               | 许可及部署                                                                                                                                           |
-| ----------- | ------------------------------------------------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| IOI isolate | 隔离进程、资源限制和运行统计                                        | 组装编译与执行参数、分配 box、管理文件、汇总判定         | GPL-2.0-or-later。评测机单独安装上游 2.7，启动服务并配置 cgroup v2。运行时调用外部程序。[上游许可](https://github.com/ioi/isolate/blob/v2.7/LICENSE) |
-| testlib     | checker、validator、生成器和交互器可用的接口，以及内置 checker 源码 | 作者程序、数据生成与回归、checker 调用、评分及信息可见性 | MIT。仓库随附固定版本的头文件、checker 和许可，评测包一同携带。[随附许可](../vendor/testlib/LICENSE)                                                 |
-| 语言工具链  | 编译或解释各语言程序                                                | 固定版本、校验下载内容、配置入口并在隔离环境中运行       | 发布包随附安装脚本。GCC、JDK、Kotlin 和 PyPy 分别按上游发行条款提供，实际工具链安装在 Linux 主机。[安装脚本](../judge/install-toolchains.sh)         |
+| 组件         | 上游负责                                                | 本项目负责                                               | 许可及部署                                                                                                                                           |
+| ------------ | ------------------------------------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| IOI isolate  | 隔离进程、资源限制和运行统计                            | 组装编译与执行参数、分配 box、管理文件、汇总判定         | GPL-2.0-or-later。评测机单独安装上游 2.7，启动服务并配置 cgroup v2。运行时调用外部程序。[上游许可](https://github.com/ioi/isolate/blob/v2.7/LICENSE) |
+| 上游 testlib | 引用 `testlib.h` 的出题程序及此前正式快照的内置 checker | 作者程序、数据生成与回归、checker 调用、评分及信息可见性 | MIT。仓库随附固定版本的头文件、checker 和许可，评测包一同携带。[随附许可](../vendor/testlib/LICENSE)                                                 |
+| 语言工具链   | 编译或解释各语言程序                                    | 固定版本、校验下载内容、配置入口并在隔离环境中运行       | 发布包随附安装脚本。GCC、JDK、Kotlin 和 PyPy 分别按上游发行条款提供，实际工具链安装在 Linux 主机。[安装脚本](../judge/install-toolchains.sh)         |
 
 前端依赖和 Node 业务依赖的版本以 [pnpm 锁文件](../pnpm-lock.yaml)为准。界面视觉素材的来源与权属见[站点使用手册](site.md)。
+
+工作台新验题使用自研的 C++20 出题库 csitest，见 [接口与行为对比](testlib-comparison.md)。

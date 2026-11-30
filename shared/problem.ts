@@ -78,6 +78,8 @@ export type Point = {
 	generator?: string;
 	args?: string[];
 	seed?: string;
+	batch?: string;
+	outputIndex?: number;
 };
 export const difficulties = ["入门", "简单", "中等", "困难", "挑战"] as const;
 export interface Draft {
@@ -115,6 +117,7 @@ export interface Draft {
 		}
 	>;
 	authorToolchain?: "waaa-author-1";
+	authorLibrary?: "catsilicide-1";
 	policy?: string;
 	passes?: number;
 	submissionType?: "source" | "answers";

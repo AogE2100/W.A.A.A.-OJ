@@ -5,15 +5,16 @@ import { verdictClass, verdictLabel } from "../verdict.ts";
 import { submissionClock, submissionDate } from "../submission-time.ts";
 import { computed } from "vue";
 import Form from "../components/ActionForm.vue";
+import StatementMarkdown from "../components/StatementMarkdown.vue";
+import CopyStatement from "../components/CopyStatement.vue";
+import { mainSections, statementLabels, attachmentPath, inputPath } from "../statement-markdown.ts";
 import StatementSamples from "../components/StatementSamples.vue";
 import type { Pages } from "../types/page.ts";
 const props = defineProps<Pages["problem"] & { logged: boolean }>();
 const english = computed(() => props.lang === "en");
 const eventQuery = computed(() => (props.p.contest ? "&contest=" + props.p.contest : ""));
 const submitUrl = computed(() => `/p/${props.p.id}/submit?lang=${props.lang}${eventQuery.value}`);
-function paragraphs(text: string) {
-	return text.split(/\r?\n[ \t]*\r?\n/);
-}
+const labels = computed(() => statementLabels(props.lang));
 </script>
 <template>
 	<div class="statement-tools">
@@ -24,6 +25,11 @@ function paragraphs(text: string) {
 			<template v-else>P{{ p.id }}</template>
 		</p>
 		<div class="switches">
+			<CopyStatement
+				v-if="!preview"
+				:key="[p.id, p.published, p.contest, lang].join('-')"
+				:statement="props"
+			/>
 			<template v-if="!singleStatement">
 				<a :href="'?lang=zh' + eventQuery">中文</a><a :href="'?lang=en' + eventQuery">English</a>
 			</template>
@@ -56,60 +62,33 @@ function paragraphs(text: string) {
 				<ul>
 					<li v-for="id in d.answerCases" :key="id">
 						<span v-if="preview">{{ id }}.in</span
-						><a
-							v-else
-							:href="
-								'/api/p/' +
-								p.id +
-								'/inputs/' +
-								p.published +
-								'/' +
-								id +
-								(p.contest ? '?contest=' + p.contest : '')
-							"
-							>{{ id }}.in</a
-						>
-						→ {{ id }}.out
+						><a v-else :href="inputPath(props, id)">{{ id }}.in</a> → {{ id }}.out
 					</li>
 				</ul>
 			</section>
-			<template v-for="key in ['background', 'body', 'input', 'output'] as const" :key="key">
+			<template v-for="key in mainSections" :key="key">
 				<section v-if="t[key]">
-					<h2 v-if="key === 'background'">{{ english ? "Background" : "题目背景" }}</h2>
-					<h2 v-if="key === 'body' && t.background">{{ english ? "Description" : "题目描述" }}</h2>
-					<h2 v-if="key === 'input'">{{ english ? "Input Format" : "输入格式" }}</h2>
-					<h2 v-if="key === 'output'">{{ english ? "Output Format" : "输出格式" }}</h2>
-					<p v-for="(line, i) in paragraphs(t[key])" :key="i">{{ line }}</p>
+					<h2 v-if="key !== 'body' || t.background">{{ labels[key] }}</h2>
+					<StatementMarkdown :source="t[key]" />
 				</section>
 			</template>
 			<StatementSamples
 				v-for="(sample, index) in d.samples"
 				:key="index"
 				v-bind="sample"
+				:lang="lang"
 				:number="d.samples.length > 1 ? index + 1 : undefined"
 			/>
 			<section v-if="t.explanation">
-				<h2>{{ english ? "Sample Explanation" : "样例说明" }}</h2>
-				<p v-for="(line, i) in paragraphs(t.explanation)" :key="i">{{ line }}</p>
+				<h2>{{ labels.explanation }}</h2>
+				<StatementMarkdown :source="t.explanation" />
 			</section>
 			<section v-if="t.attachments || d.publicFiles?.length">
-				<h2>{{ english ? "Attachments" : "附件" }}</h2>
-				<p v-for="(line, i) in paragraphs(t.attachments || '')" :key="i">{{ line }}</p>
+				<h2>{{ labels.attachments }}</h2>
+				<StatementMarkdown v-if="t.attachments" :source="t.attachments" />
 				<ul v-if="d.publicFiles?.length">
 					<li v-for="file in d.publicFiles" :key="file.name">
-						<a
-							:download="file.name"
-							:href="
-								(preview
-									? '/api/studio/' + p.id + '/attachments/'
-									: '/api/p/' + p.id + '/attachments/' + p.published + '/') +
-								file.digest +
-								'?name=' +
-								encodeURIComponent(file.name) +
-								eventQuery
-							"
-							>{{ file.name }}</a
-						>
+						<a :download="file.name" :href="attachmentPath(props, file)">{{ file.name }}</a>
 					</li>
 				</ul>
 			</section>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { verdictClass, verdictLabel } from "../verdict.ts";
+import ValidatorReport from "../components/ValidatorReport.vue";
 import Form from "../components/ActionForm.vue";
 import type { Pages } from "../types/page.ts";
 defineProps<Pages["job"]>();
@@ -29,6 +30,7 @@ defineProps<Pages["job"]>();
 		<p v-if="r.passed && j.kind === 'verify'">
 			<a :href="'/api/jobs/' + j.id + '/data'">查看验过的输入与标准输出</a>
 		</p>
+		<ValidatorReport v-if="r.insights" :key="j.id" :report="r.insights" :job="j.id" />
 		<ul v-if="r.rows?.length" class="sheet report-results" aria-label="报告明细">
 			<li v-for="(row, index) in r.rows" :key="index">
 				<div class="result-line">

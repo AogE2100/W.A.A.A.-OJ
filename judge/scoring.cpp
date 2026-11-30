@@ -26,18 +26,58 @@ static double positive(const YAML::Node& node) {
 	return n;
 }
 
+std::string Policy::group_for(const std::string& id) const {
+	auto it = case_groups.find(id);
+	return it == case_groups.end() ? std::string{} : it->second;
+}
+
+static std::string context_name(const YAML::Node& node, const std::string& field) {
+	if (!node.IsScalar() || node.Scalar().empty() || node.Scalar().size() > 128 ||
+		std::any_of(node.Scalar().begin(), node.Scalar().end(), [](unsigned char c) { return c < 32 || c == 127; }))
+		throw std::invalid_argument(field + " must be a name of 1–128 bytes without control characters");
+	return node.Scalar();
+}
+
 Policy Policy::load(const std::filesystem::path& file, const Json& cases) {
 	if (std::filesystem::file_size(file) > 65536)
 		throw std::invalid_argument("policy exceeds 64 KiB");
 	auto root = YAML::LoadFile(file.string());
 	keys(root, {"evaluation", "scoring", "feedback"});
 	auto evaluation = root["evaluation"];
-	keys(evaluation, {"stop"});
+	keys(evaluation, {"stop", "testset", "groups"});
 	std::string stop = evaluation["stop"].as<std::string>();
 	if (stop != "first-failure" && stop != "never")
 		throw std::invalid_argument("invalid evaluation.stop");
 	Policy policy;
 	policy.stop_on_failure = stop == "first-failure";
+	if (auto name = evaluation["testset"])
+		policy.testset = context_name(name, "evaluation.testset");
+	auto assign_cases = [&](const YAML::Node& list, const std::string& name) {
+		std::vector<std::string> ids;
+		if (list.IsScalar() && list.Scalar() == "*") {
+			for (const auto& member : cases.items()) ids.push_back(member.key());
+		} else {
+			if (!list.IsSequence()) throw std::invalid_argument("expected case list for group: " + name);
+			ids = list.as<std::vector<std::string>>();
+		}
+		if (ids.empty()) throw std::invalid_argument("empty group: " + name);
+		for (const auto& id : ids) {
+			if (!cases.contains(id)) throw std::invalid_argument("unknown case in group " + name + ": " + id);
+			if (!policy.case_groups.emplace(id, name).second)
+				throw std::invalid_argument("case assigned more than once: " + id);
+		}
+		return ids;
+	};
+	if (const auto groups = evaluation["groups"]) {
+		if (root["scoring"]) throw std::invalid_argument("use scoring.groups to name groups on a scored problem");
+		if (!groups.IsMap()) throw std::invalid_argument("evaluation.groups must map names to cases");
+		std::set<std::string> names;
+		for (const auto& entry : groups) {
+			auto name = context_name(entry.first, "evaluation.groups");
+			if (!names.insert(name).second) throw std::invalid_argument("duplicate group name: " + name);
+			assign_cases(entry.second, name);
+		}
+	}
 	if (auto feedback = root["feedback"]) {
 		keys(feedback, {"showFailedCase", "showPerformance"});
 		if (auto show = feedback["showPerformance"]) policy.show_performance = show.as<bool>();
@@ -55,36 +95,26 @@ Policy Policy::load(const std::filesystem::path& file, const Json& cases) {
 	auto groups = scoring["groups"];
 	if (!groups.IsSequence() || !groups.size())
 		throw std::invalid_argument("expected scoring groups");
-	std::set<std::string> assigned, group_ids;
+	std::set<std::string> group_ids;
 	for (const auto& item : groups) {
 		keys(item, {"id", "points", "method", "cases", "requires"});
 		Group group;
-		group.id = item["id"].as<std::string>();
+		group.id = context_name(item["id"], "scoring group id");
 		group.maximum = positive(item["points"]);
 		group.method = item["method"].as<std::string>();
 		if (group.method != "mean" && group.method != "min" && group.method != "all")
 			throw std::invalid_argument("invalid group method");
-		if (item["cases"].IsScalar() && item["cases"].Scalar() == "*") {
-			for (const auto& member : cases.items())
-				group.cases.push_back(member.key());
-		} else
-			group.cases = item["cases"].as<std::vector<std::string>>();
-		if (group.cases.empty())
-			throw std::invalid_argument("empty scoring group");
-		for (const auto& id : group.cases) {
-			if (!cases.contains(id) || !assigned.insert(id).second)
-				throw std::invalid_argument("missing or duplicated scoring case: " + id);
-		}
+		group.cases = assign_cases(item["cases"], group.id);
 		if (item["requires"])
 			group.prerequisites = item["requires"].as<std::vector<std::string>>();
 		for (const auto& id : group.prerequisites)
 			if (!group_ids.count(id))
 				throw std::invalid_argument("prerequisite must precede this group: " + id);
-		if (group.id.empty() || !group_ids.insert(group.id).second)
-			throw std::invalid_argument("empty or duplicate group id");
+		if (!group_ids.insert(group.id).second)
+			throw std::invalid_argument("duplicate group id: " + group.id);
 		policy.groups.push_back(std::move(group));
 	}
-	if (assigned.size() != cases.size())
+	if (policy.case_groups.size() != cases.size())
 		throw std::invalid_argument("unscored cases");
 	return policy;
 }

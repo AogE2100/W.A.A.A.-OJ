@@ -1,9 +1,12 @@
-#include <iostream>
+#include "csitest.hpp"
+
 int main() {
-	long long n;
-	char extra;
-	if (!(std::cin >> n) || n < 0 || n > 100000 || std::cin >> extra) {
-		std::cerr << "Expected one integer in [0, 100000]";
-		return 1;
-	}
+	return csitest::validate([](csitest::input& in) {
+		in.test_case([](auto& row) {
+			row.skip_whitespace();
+			const auto n = row.integer("n", 0, 100000);
+			row.feature("zero", n == 0);
+			row.skip_whitespace();
+		});
+	});
 }

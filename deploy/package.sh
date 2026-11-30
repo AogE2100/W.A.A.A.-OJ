@@ -22,7 +22,7 @@ nodebin=$(node -p 'process.execPath')
 cp "$nodebin" "$oj/bin/node"
 cp "$(dirname "$nodebin")/../LICENSE" "$oj/bin/NODE-LICENSE"
 cp judge/build/catsilicide "$judge/bin/"
-cp -R vendor/testlib judge/presets "$judge/"
+cp -R vendor/testlib csitest/include judge/presets "$judge/"
 cp judge/install*toolchains.sh "$judge/"
 cp docs/releases.md "$oj/README.md"
 cp docs/releases.md "$judge/README.md"

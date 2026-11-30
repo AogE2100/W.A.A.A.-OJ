@@ -1,4 +1,5 @@
 // Full HTTP form workflow against the real worker. Uses a disposable site database.
+import { problemLanguages } from "../shared/problem.ts";
 import type { Page, Pages } from "../src/types/page.ts";
 import assert from "node:assert/strict";
 import { assertStatus, type ExpectedStatus } from "./http-status.ts";
@@ -177,6 +178,9 @@ try {
 	const trial = await draft("trial", { point: "1" });
 	const trialResult = await report(author, trial);
 	assert.equal(trialResult.passed, true);
+	assert.equal(await author.get(trial + "/markup/1/1"), example("positive.in"));
+	await player.get(trial + "/markup/1/1", "denied");
+	await author.get(trial + "/markup/1/2", 404);
 	assert.deepEqual(trialResult.rows?.map((row) => [row.point, row.program, row.actual]).sort(), [
 		["1", "alternative", "AC"],
 		["1", "main", "AC"],
@@ -186,6 +190,50 @@ try {
 	await player.get(trial, "denied");
 	await author.get(trial + "/data", "denied");
 	await draft("publish", { report: trial.split("/").pop()! }, {}, 409);
+	await draft("program", {
+		role: "validator",
+		source_name: "validator.cpp",
+		code: `#include "testlib.h"
+int main(int argc, char** argv) {
+	registerValidation(argc, argv);
+	setTestCase(123456);
+	ensuref(argc == 3 && std::string(argv[1]) == "--group" && argv[2] == validator.group(), "group argument");
+	ensuref(validator.group() == "small" || validator.group() == "large", "missing group");
+	inf.readInt(validator.group() == "small" ? 0 : 17, validator.group() == "small" ? 10 : 20, "n");
+	inf.readEoln();
+	inf.readEof();
+}`,
+	});
+	const original = (await author.view(studio, "studio")).d;
+	const languages = Object.fromEntries(
+		(original.languages ?? Object.keys(problemLanguages)).map((id) => ["allow_" + id, "on"]),
+	);
+	async function setGroup(group: string) {
+		await draft("evaluation", {
+			...languages,
+			policy: `evaluation: {stop: first-failure, groups: {${group}: [1]}}`,
+		});
+	}
+	await setGroup("small");
+	const small = await report(author, await draft("trial", { point: "1" }));
+	assert(
+		small.rows?.some(
+			(row) => row.program === "validator" && row.point === "1" && row.actual === "输入非法",
+		),
+	);
+	await setGroup("large");
+	const polygonTrial = await draft("trial", { point: "1" });
+	const polygon = await report(author, polygonTrial);
+	assert.equal(polygon.passed, true, JSON.stringify(polygon));
+	assert.deepEqual(polygon.insights?.bounds, [
+		{ name: "n", low: "17", high: "20", lowHit: "1", highHit: "" },
+	]);
+	assert.equal(await author.get(polygonTrial + "/markup/1/123456"), example("positive.in"));
+	await author.get(polygonTrial + "/markup/1/1", 404);
+	await player.get(polygonTrial + "/markup/1/123456", "denied");
+	await draft("program", { role: "validator", key: "validator" }, { cpp: "validator.cpp" });
+	await draft("evaluation", { ...languages, policy: original.policy! });
+	console.log("PASS 同一输入按 YAML 子任务约束校验、原版 testlib 覆盖概览与 Markup 下载权限");
 	const invalid = await draft("verify");
 	const rejected = await report(author, invalid);
 	assert(
@@ -193,6 +241,10 @@ try {
 			(row) => row.program === "validator" && row.point === "3" && row.actual === "输入非法",
 		),
 	);
+	assert.equal(rejected.insights?.reported, 1);
+	assert.equal(rejected.insights?.expected, 2);
+	assert.equal(await author.get(invalid + "/markup/1/1"), example("positive.in"));
+	await author.get(invalid + "/markup/3/1", 404);
 	await draft("publish", { report: invalid.split("/").pop()! }, {}, 409);
 	console.log("PASS 非法点 3 被 validator 拒绝");
 	await draft("delete_case", { key: "3" });
@@ -216,9 +268,43 @@ try {
 	assert.deepEqual((await author.view(studio, "studio")).d.cases["10"].args, ["0"]);
 	await draft("move_case", { key: "2", target: "10" });
 	await draft("delete_case", { key: "10" });
+	await draft("program", {
+		role: "generator",
+		key: "paired",
+		filename: "paired.cpp",
+		code: `#include "testlib.h"
+int main(int argc,char** argv) {
+	registerGen(argc,argv,1);
+	if (std::string(argv[argc-1]) != "9223372036854775807") return 1;
+	int value = 20;
+	for (int i = 1; i <= std::atoi(argv[1]); ++i) {
+		startTest(i);
+		std::printf("%d\\n", ++value);
+	}
+}`,
+	});
+	await draft("generate_script", { script: "paired 1 9223372036854775807 > [6, 4]" });
+	const incompleteBatch = await draft("verify");
+	const batchError = await report(author, incompleteBatch);
+	assert.equal(batchError.passed, false);
+	assert.ok(
+		batchError.rows?.some(
+			(r) => r.program === "paired" && r.point === "4" && r.actual === "缺少生成文件",
+		),
+	);
+	await draft("publish", { report: incompleteBatch.split("/").pop()! }, {}, 409);
+	await draft("generate_script", { script: "paired 2 9223372036854775807 > [6, 4]", replace: "on" });
+
 	const pass = await draft("verify"),
 		verified = await report(author, pass);
 	assert.equal(verified.passed, true);
+	assert.deepEqual(weakReport.insights?.features, [{ name: "zero", hit: "" }]);
+	assert.deepEqual(verified.insights?.features, [{ name: "zero", hit: "2" }]);
+	assert.deepEqual(verified.insights?.bounds, [
+		{ name: "n", low: "0", high: "100000", lowHit: "2", highHit: "" },
+	]);
+	assert.equal(await author.get(pass + "/markup/2/1"), "0\n");
+	await player.get(pass + "/markup/2/1", "denied");
 	assert(
 		verified.rows?.some(
 			(row) =>
@@ -265,12 +351,38 @@ try {
 	assert.equal(await player.get("/p/1000/attachments/" + version + "/" + suffix), example("positive.in"));
 	await draft("delete_attachment", { name: attachment.name });
 	assert.equal(await player.get("/p/1000/attachments/" + version + "/" + suffix), example("positive.in"));
+	const pairedSubmission = await player.post("/p/1000", {
+		version,
+		code: "#include <iostream>\nint main(){long long n;std::cin>>n;std::cout<<(n==21?0:n*n);}",
+	});
 	const submission = await player.post("/p/1000", { version }, 303, { cpp: "main.cpp" });
 	const wa = await player.post("/p/1000", { version, code: example("misses-zero.cpp") });
 	await draft("statement", { ...statement, zh_title: "草稿新标题", time: "3" });
 	await draft("delete_case", { key: "2" });
+	await draft("delete_case", { key: "4" });
+	await draft("delete_case", { key: "6" });
+	await draft("delete_program", { key: "paired" });
+	const pairedVerdict = await report(player, pairedSubmission);
+	assert.equal(pairedVerdict.verdict, "WA");
+	const pairedRows = JSON.parse(
+		String(one("SELECT result FROM jobs WHERE id=?", Number(pairedSubmission.split("/").pop()))!.result),
+	).cases;
+	assert.deepEqual(
+		pairedRows
+			.filter((row: { verdict: string }) => row.verdict === "WA")
+			.map((row: { id: string }) => row.id),
+		["6"],
+	);
+	assert.equal(await author.get(pass + "/markup/4/1"), "22\n");
+	console.log("PASS 上游 startTest 单次生成、拒发缺失文件、修正后发布，正式提交命中冻结的第 6 点");
 	await draft("publish", { report: pass.split("/").pop()! }, {}, 409);
 	assert.equal((await player.view("/p/1000", "problem")).t.title, statement.zh_title);
+	assert.equal(await author.get(pass + "/markup/2/1"), "0\n");
+	run(
+		"UPDATE judge_materials SET expires=datetime('now','-1 second') WHERE job=?",
+		Number(trial.split("/").pop()),
+	);
+	await author.get(trial + "/markup/1/1", 410);
 	const measured = await report(player, submission);
 	assert.equal(measured.verdict, "AC");
 	assert.ok(measured.run && measured.run.memoryKiB >= 0 && measured.run.cpuSeconds >= 0);
@@ -315,7 +427,14 @@ int main(int argc, char **argv) {
 	});
 	assert.equal((await report(player, tagged)).verdict, "AC");
 	assert.equal((await author.view("/history", "history")).jobs.length, 0);
-	assert.equal((await player.view("/history", "history")).jobs.length, 4);
+	assert.deepEqual(
+		new Set((await player.view("/history", "history")).jobs.map((job) => job.id)),
+		new Set(
+			[pairedSubmission, submission, wa, newSubmission, tagged].map((url) =>
+				Number(url.split("/").pop()),
+			),
+		),
+	);
 	await admin.post("/admin", { action: "remove", uid });
 	await author.get(studio, "denied");
 	await author.get(pass, "denied");
@@ -375,16 +494,15 @@ int main(int argc, char **argv) {
 	await admin.post("/admin", { action: "grant", uid });
 	await draft("evaluation", {
 		allow_python3: "on",
-		policy: readFileSync("judge/presets/oi.yaml", "utf8").replace(
-			"showFailedCase: false",
-			"showFailedCase: true",
-		),
+		policy: readFileSync("judge/presets/oi.yaml", "utf8")
+			.replace("stop: never", "stop: never\n    testset: qualifier")
+			.replace("showFailedCase: false", "showFailedCase: true"),
 	});
 	await draft("program", {
 		role: "interactor",
 		source_name: "solution.cpp",
 		code: `#include "testlib.h"
-int main(int c,char**v){registerInteraction(c,v);std::cout<<inf.readInt()<<std::endl;tout<<ouf.readLong()<<std::endl;quitf(_ok,"received");}`,
+int main(int c,char**v){registerInteraction(c,v);if(getTestset()!="qualifier")quitf(_fail,"unexpected testset");std::cout<<inf.readInt()<<std::endl;tout<<ouf.readLong()<<std::endl;quitf(_ok,"received");}`,
 	});
 	await draft("checker", {
 		checker: "custom",

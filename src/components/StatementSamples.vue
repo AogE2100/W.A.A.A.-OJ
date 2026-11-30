@@ -1,7 +1,15 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { sampleGutter, type SampleGrouping } from "../../shared/sample.ts";
-const props = defineProps<{ input: string; output: string; number?: number; grouping?: SampleGrouping }>();
+import { statementLabels } from "../statement-markdown.ts";
+const props = defineProps<{
+	lang: "en" | "zh";
+	input: string;
+	output: string;
+	number?: number;
+	grouping?: SampleGrouping;
+}>();
+const labels = computed(() => statementLabels(props.lang));
 const gutters = computed(() => ({
 	input: sampleGutter(props.input, "input", props.grouping),
 	output: sampleGutter(props.output, "output", props.grouping),
@@ -17,11 +25,11 @@ async function copySample(kind: "input" | "output") {
 }
 </script>
 <template>
-	<section lang="zh-CN" class="sample-tests">
-		<h2>{{ number ? "样例 " + number : "样例" }}</h2>
+	<section :lang="lang" class="sample-tests">
+		<h2>{{ number ? labels.sample + " " + number : labels.sample }}</h2>
 		<div v-for="kind in ['input', 'output'] as const" :key="kind" class="sample-block">
 			<div class="sample-label">
-				<h3>{{ kind === "input" ? "样例输入" : "样例输出" }}</h3>
+				<h3>{{ kind === "input" ? labels.sampleInput : labels.sampleOutput }}</h3>
 				<button
 					type="button"
 					:aria-label="'复制样例' + (kind === 'input' ? '输入' : '输出')"

@@ -110,16 +110,15 @@ if (process.argv.includes("--serve")) {
 			await page.getByRole("button", { name: "添加样例" }).click();
 		}
 		await section("出题程序");
-		for (const [role, key, file] of [
-			["主标程", "main", "main.cpp"],
-			["输入校验器", "validator", "validator.cpp"],
-			["预期错误解", "misses-zero", "misses-zero.cpp"],
-			["其他正确解", "other", "alternative.cpp"],
-			["生成器", "gen", "generator.cpp"],
+		for (const [role, file] of [
+			["主标程", "main.cpp"],
+			["输入校验器", "validator.cpp"],
+			["预期错误解", "misses-zero.cpp"],
+			["其他正确解", "alternative.cpp"],
+			["生成器", "generator.cpp"],
 		]) {
 			await form("program").getByRole("combobox", { name: "用途" }).click();
 			await page.getByRole("option", { name: role, exact: true }).click();
-			await form("program").locator("[name=key]").fill(key);
 			await form("program")
 				.locator("[name=cpp]")
 				.setInputFiles("example/" + file);
@@ -130,7 +129,6 @@ if (process.argv.includes("--serve")) {
 		}
 		await form("program").getByRole("combobox", { name: "用途" }).click();
 		await page.getByRole("option", { name: "其他正确解", exact: true }).click();
-		await form("program").locator("[name=key]").fill("split");
 		await page.getByLabel("按文件名上传参考解").check();
 		await form("program")
 			.locator("input[name=sources]")
@@ -182,7 +180,7 @@ if (process.argv.includes("--serve")) {
 		await verify(false);
 		await section("测试数据");
 		await page.getByRole("button", { name: "生成测试点", exact: true }).click();
-		await page.getByLabel("生成命令").fill("gen 0 42 > 2");
+		await page.getByLabel("生成命令").fill("generator 0 42 > 2");
 		await page.getByRole("button", { name: "加入生成计划" }).click();
 		await verify(true);
 		await form("publish").locator("button").click();

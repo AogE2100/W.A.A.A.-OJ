@@ -232,6 +232,250 @@ int main(int argc, char** argv) {
 				finally:
 					run_dir.rename(self.work/lang)
 
+	def test_independent_author_library(self):
+		# An empty vendor directory makes any accidental upstream dependency fail the test.
+		vendor = self.work / "empty-vendor"
+		vendor.mkdir()
+		sources = TESTLIB.parents[1] / "example/a-plus-b"
+		draft = {
+			"default": "en", "en": {"title": "Sum", "body": "Print a+b."}, "time": 2, "memory": 128,
+			"cases": {"1": {"source": "generated", "generator": "gen", "args": [], "seed": "-7"}},
+			"programs": {
+				"validator": {"role":"validator", "language":"cpp", "code":(sources/"validator.cpp").read_text()},
+				"gen": {"role":"generator", "language":"cpp", "code":(sources/"generator.cpp").read_text()},
+				"main": {"role":"main", "language":"c", "code":'#include <stdio.h>\nint main(){int a,b;scanf("%d%d",&a,&b);printf("%d",a+b);}'},
+				"wrong": {"role":"WA", "language":"c", "code":'#include <stdio.h>\nint main(){puts("999");}'},
+			},
+		}
+		with sqlite3.connect(self.work / "oj.sqlite") as db:
+			db.executescript((TESTLIB.parents[1] / "server/schema.sql").read_text())
+			def work(kind, payload, version=None):
+				job = db.execute("INSERT INTO jobs(kind,rev,payload,version) VALUES(?,1,?,?)",
+					(kind,json.dumps(payload),version)).lastrowid
+				db.commit()
+				subprocess.run([BINARY, "worker-once", self.work, vendor], check=True, timeout=180)
+				result, verified = db.execute("SELECT result,verified FROM jobs WHERE id=?", (job,)).fetchone()
+				return job, json.loads(result), json.loads(verified) if verified else None
+
+			draft["cases"]["1"].update({"source":"manual","in":"1  2"})
+			_, invalid, snapshot = work("verify",draft)
+			self.assertIsNone(snapshot)
+			row = invalid["rows"][-1]
+			self.assertEqual((row["program"],row["point"],row["actual"]),("validator","1","输入非法"))
+			self.assertIn("column 3 (b)",row["detail"])
+			draft["cases"]["1"]["source"] = "generated"
+			del draft["cases"]["1"]["in"]
+			# Exercise the public csitest header in an uploaded generator inside isolate.
+			draft["programs"]["digits"] = {"role":"generator","language":"cpp","code":r'''#include "csitest.hpp"
+int main(int argc,char** argv) {
+	return csitest::generate(argc,argv,[](auto& rng,auto args,auto& out) {
+		csitest::options opts(args);
+		if (opts.has("total")) {
+			auto parts = rng.partition(2, opts.get<int>("total"), 1);
+			const auto order = rng.permutation(2);
+			out << parts[order[0]] << ' ' << parts[order[1]] << '\n';
+		} else if (opts.get<bool>("mask", false)) {
+			auto mask = rng.integer(0, UINT64_MAX);
+			out << std::popcount(mask) << ' ' << std::popcount(~mask) << '\n';
+		} else out << rng.next(opts.at<std::string>(0)) << '\n';
+		opts.finish();
+	});
+}'''}
+			draft["cases"]["2"] = {"source":"generated","generator":"digits","args":["[0-9]+"],"seed":"17"}
+			_, invalid_pattern, rejected_snapshot = work("verify",draft)
+			self.assertIsNone(rejected_snapshot)
+			row = invalid_pattern["rows"][-1]
+			self.assertEqual((row["program"],row["point"]),("digits","2"))
+			self.assertIn("unbounded repetition",row["detail"])
+			pair_rule = r"-?(0|[1-9][0-9]{0,2})\ -?(0|[1-9][0-9]{0,2})"
+			draft["cases"]["2"]["args"] = [pair_rule]
+			draft["programs"]["validator"]["code"] = (
+				'#include "csitest.hpp"\nint main(){return csitest::validate([](auto& in){'
+				'in.line("pair",csitest::pattern(' + json.dumps(pair_rule) + '));});}'
+			)
+			# Independently supplied answer checks the sum of the two generated parts.
+			draft["cases"]["3"] = {"source":"generated","generator":"digits","args":["--total=4.7e1"],
+				"seed":"-9223372036854775808","out":"47"}
+			draft["cases"]["4"] = {"source":"generated","generator":"digits","args":["--mask"],
+				"seed":"17","out":"64"}
+
+			job, report, snapshot = work("verify",draft)
+			self.assertTrue(report["passed"], report)
+			self.assertEqual(snapshot["authorLibrary"], "catsilicide-1")
+			problem = db.execute("INSERT INTO problems(rev,draft) VALUES(1,?)",(json.dumps(draft),)).lastrowid
+			version = db.execute("INSERT INTO versions(problem,rev,data,report) VALUES(?,1,?,?)",
+				(problem,json.dumps(snapshot),job)).lastrowid
+			db.execute("UPDATE problems SET published=? WHERE id=?", (version,problem))
+			for name, verdict in [("main","AC"),("wrong","WA")]:
+				_, result, _ = work("submit",{"language":"c","source":draft["programs"][name]["code"]},version)
+				self.assertEqual(result.get("verdict"),verdict,result)
+
+	def test_numbered_generator_outputs(self):
+		# File 2 uses the previous value in the same generator process. Public IDs need
+		# not match file ordinals. Explicit answers catch swaps and stdout fallback.
+		source = r'''#include "csitest.hpp"
+#include <filesystem>
+int main(int argc, char** argv) {
+	return csitest::generate(argc,argv,[](auto&,auto args,auto& log) {
+		int state = csitest::group()=="singleton" ? 30 : csitest::group().empty() ? 20 : 0;
+		log << "999\n";
+		csitest::write_test(1,[&](auto& file){file << ++state << '\n';});
+		if (args.front() == "partial") return;
+		if (args.front() == "folder") {std::filesystem::create_directory("2");return;}
+		csitest::write_test(2,[&](auto& file){file << ++state << '\n';});
+	});
+}'''
+		def point(batch, index, answer):
+			return {"source":"generated","generator":"gen","args":["partial"],"seed":"7",
+				"batch":batch,"outputIndex":index,"out":answer}
+		draft = {"default":"en","en":{"title":"Echo","body":"Echo the integer."},"time":2,"memory":128,
+			"policy":"evaluation: {stop: never, groups: {left: [3], right: [7], singleton: [9]}}",
+			"cases":{"3":point("A",2,"22"),"7":point("A",1,"21"),"9":point("B",1,"31")},
+			"programs":{"gen":{"role":"generator","language":"cpp","code":source},
+			"validator":{"role":"validator","language":"c","code":'int main(){return 0;}'},
+			"main":{"role":"main","language":"c","code":'#include <stdio.h>\nint main(){int x;scanf("%d",&x);printf("%d",x);}'},
+			"wrong":{"role":"WA","language":"c","code":'int main(){return 0;}'}}}
+		with sqlite3.connect(self.work / "oj.sqlite") as db:
+			db.executescript((TESTLIB.parents[1] / "server/schema.sql").read_text())
+			def work(kind, payload, version=None):
+				job = db.execute("INSERT INTO jobs(kind,rev,payload,version) VALUES(?,1,?,?)",
+					(kind,json.dumps(payload),version)).lastrowid
+				db.commit()
+				subprocess.run([BINARY,"worker-once",self.work,TESTLIB],check=True,timeout=90)
+				raw, snap = db.execute("SELECT result,verified FROM jobs WHERE id=?", (job,)).fetchone()
+				attempt, = db.execute("SELECT directory FROM judge_materials WHERE job=?", (job,)).fetchone()
+				return job,json.loads(raw),json.loads(snap) if snap else None,self.work/"artifacts"/attempt
+
+			for mode in ["partial","folder"]:
+				for c in draft["cases"].values(): c["args"] = [mode]
+				_, failed, snap, _ = work("verify",draft)
+				self.assertIsNone(snap)
+				self.assertFalse(failed["passed"])
+				row = failed["rows"][-1]
+				self.assertEqual((row["program"],row["point"],row["actual"]),("gen","3","缺少生成文件"))
+			for c in draft["cases"].values(): c["args"] = ["both"]
+			_, trial, _, root = work("trial",{**draft,"trialPoint":"3"})
+			self.assertTrue(trial["passed"],trial)
+			self.assertEqual((root/"case-1/input").read_bytes(),b"22\n")
+			job, result, snap, root = work("verify",draft)
+			self.assertTrue(result["passed"],result)
+			self.assertEqual([snap["cases"][i]["in"] for i in ["3","7","9"]],["22\n","21\n","31\n"])
+			self.assertEqual(len(list(root.glob("case-*/generate/meta"))),2)
+			pid = db.execute("INSERT INTO problems(rev,draft) VALUES(1,?)",(json.dumps(draft),)).lastrowid
+			version = db.execute("INSERT INTO versions(problem,rev,data,report) VALUES(?,1,?,?)",
+				(pid,json.dumps(snap),job)).lastrowid
+			_, submission, _, root = work("submit",{"language":"c","source":draft["programs"]["main"]["code"]},version)
+			self.assertEqual(submission["verdict"],"AC",submission)
+
+	def test_testset_pinned_to_author_tools(self):
+		main = '#include <stdio.h>\n#include <stdlib.h>\nint main(){if(getenv("CATSILICIDE_TESTSET") || getenv("CATSILICIDE_GROUP"))return 9;char s[64];scanf("%63s",s);puts(s);}'
+		generator = '#include "csitest.hpp"\nint main(){std::cout << csitest::testset() << ":" << csitest::group() << std::endl;}'
+		validator = r'''#include "testlib.h"
+int main(int argc,char** argv) {
+	registerValidation(argc,argv);
+	auto token=inf.readToken(); inf.readEoln(); inf.readEof();
+	ensuref(token==validator.testset()+":"+validator.group() && token==getTestset()+":"+getGroup(),"unexpected dataset");
+}'''
+		checker = r'''#include "testlib.h"
+int main(int argc,char** argv) {
+	registerTestlibCmd(argc,argv);
+	auto input=inf.readWord();
+	if (input!=checker.testset()+":"+checker.group() || input!=getTestset()+":"+getGroup()) quitf(_fail,"wrong checker context");
+	quitf(ouf.readWord()==ans.readWord()?_ok:_wa,"echo");
+}'''
+		draft = {"default":"en","en":{"title":"Echo","body":"Echo the label."},"time":2,"memory":128,
+			"cases":{"1":{"source":"generated","generator":"gen","args":[],"seed":"42"}},
+			"checker":{"kind":"custom","code":checker},
+			"programs":{"gen":{"role":"generator","language":"cpp","code":generator},
+			"validator":{"role":"validator","language":"cpp","code":validator},
+			"main":{"role":"main","language":"c","code":main},
+			"wrong":{"role":"WA","language":"c","code":'#include <stdio.h>\nint main(){puts("wrong");}'}}}
+		with sqlite3.connect(self.work/"oj.sqlite") as db:
+			db.executescript((TESTLIB.parents[1]/"server/schema.sql").read_text())
+			pid = db.execute("INSERT INTO problems(rev,draft) VALUES(1,?)",(json.dumps(draft),)).lastrowid
+			def work(kind,payload,version=None):
+				job = db.execute("INSERT INTO jobs(kind,problem,rev,payload,version) VALUES(?,?,1,?,?)",
+					(kind,pid,json.dumps(payload),version)).lastrowid
+				db.commit()
+				subprocess.run([BINARY,"worker-once",self.work,TESTLIB],check=True,timeout=90)
+				result,snapshot = db.execute("SELECT result,verified FROM jobs WHERE id=?",(job,)).fetchone()
+				return job,json.loads(result),json.loads(snapshot) if snapshot else None
+			for invalid,detail in [
+				('testset: ""',"evaluation.testset"),
+				("groups: {small: [1], large: [1]}","case assigned more than once: 1"),
+				("groups: {small: [2]}","unknown case in group small: 2"),
+			]:
+				with self.subTest(invalid=invalid):
+					draft["policy"] = "evaluation: {stop: never, " + invalid + "}"
+					_,bad,snapshot = work("verify",draft)
+					self.assertIsNone(snapshot)
+					self.assertEqual(bad["rows"][-1]["program"],"YAML")
+					self.assertIn(detail,bad["rows"][-1]["actual"])
+			policies = [
+				("campus","small","evaluation: {stop: first-failure, testset: campus, groups: {small: [1]}}"),
+				("finals","large","evaluation: {stop: never, testset: finals}\nscoring: {groups: [{id: large, points: 100, method: min, cases: '*'}]}"),
+			]
+			for rev,(name,group,policy) in enumerate(policies,1):
+				draft["policy"] = policy
+				draft["toolTests"] = {"valid":{"tool":"validator","input":name+":\n","expected":"VALID"},
+					"checker":{"tool":"checker","input":name+":\n","output":"ok","answer":"ok","expected":"AC"}}
+				job,result,snapshot = work("verify",draft)
+				self.assertTrue(result.get("passed"),result)
+				self.assertEqual(snapshot["cases"]["1"]["in"], name+":"+group+"\n")
+				version = db.execute("INSERT INTO versions(problem,rev,data,report) VALUES(?,?,?,?)",
+					(pid,rev,json.dumps(snapshot),job)).lastrowid
+				db.execute("UPDATE problems SET published=?,rev=?,draft=? WHERE id=?",(version,rev,json.dumps(draft),pid))
+				if rev==1: old_version=version
+			_,pinned,_ = work("submit",{"language":"c","source":main},old_version)
+			self.assertEqual(pinned.get("verdict"),"AC",pinned)
+
+	def test_pinned_builtin_library(self):
+		# Upstream icmp reads the first official integer. The new single-value rule checks the answer tail.
+		legacy = {"time": 2, "memory": 128, "authorToolchain":"waaa-author-1", "checker":{"kind":"icmp"},
+			"programs":{}, "cases":{"1":{"source":"manual","in":"","out":"7 note"}}}
+		with sqlite3.connect(self.work/"oj.sqlite") as db:
+			db.executescript((TESTLIB.parents[1]/"server/schema.sql").read_text())
+			pid = db.execute("INSERT INTO problems(rev,draft) VALUES(1,'{}')").lastrowid
+			versions = []
+			for revision, snapshot in enumerate([legacy, {**legacy, "authorLibrary":"catsilicide-1"}], 1):
+				report = db.execute("INSERT INTO jobs(kind,problem,rev,payload,state) VALUES('verify',?,?, '{}','done')",
+					(pid,revision)).lastrowid
+				versions.append(db.execute("INSERT INTO versions(problem,rev,data,report) VALUES(?,?,?,?)",
+					(pid,revision,json.dumps(snapshot),report)).lastrowid)
+			db.execute("UPDATE problems SET published=? WHERE id=?", (versions[-1],pid))
+			for version, verdict in zip(versions, ("AC","JE")):
+				payload = json.dumps({"language":"c","source":'#include <stdio.h>\nint main(){puts("7");}'})
+				job = db.execute("INSERT INTO jobs(kind,problem,rev,payload,version) VALUES('submit',?,1,?,?)",
+					(pid,payload,version)).lastrowid
+				db.commit()
+				subprocess.run([BINARY,"worker-once",self.work,TESTLIB],check=True,timeout=90)
+				result = json.loads(db.execute("SELECT result FROM jobs WHERE id=?",(job,)).fetchone()[0])
+				self.assertEqual(result.get("verdict"),verdict,result)
+
+	def test_independent_interaction_and_scoring(self):
+		tool = (TESTLIB.parents[1]/"example/a-plus-b").resolve()
+		request = {"mode":"batch", "language":"c", "time":2, "memory":128,
+			"source":self.write("s.c",'#include <stdio.h>\nint main(){int a,b;scanf("%d%d",&a,&b);printf("%d\\n",a+b);fflush(stdout);}'),
+			"interactor":str(tool/"interactor.cpp"), "checker":str(tool/"checker.cpp"),
+			"cases":{"1":{"input":self.write("in","3 4"),"answer":self.write("ans","7")}}}
+		request["interactor"] = self.write("named-interactor.cpp", r'''#include "csitest.hpp"
+int main(int n,char** argv){
+	return csitest::interact(n,argv,[](auto& input,auto& reply,auto& send,auto&,auto& trace){
+		if (csitest::testset()!="dialogue" || csitest::group()!="interactive") return csitest::decision::fail("wrong dataset");
+		send << input.line("pair") << std::endl;
+		trace << reply.integer("sum",0,100);
+		return csitest::decision::ac();
+	});
+}''')
+		request["policy"] = self.write("dialogue.yaml","evaluation: {stop: never, testset: dialogue}\nscoring: {groups: [{id: interactive, method: all, points: 100, cases: [1]}]}")
+		self.assertEqual(self.execute(request)["verdict"],"AC")
+		(self.work/"results").rename(self.work/"first-run")
+		request.pop("interactor")
+		request["source"] = self.write("partial.c",'#include <stdio.h>\nint main(){puts("25");}')
+		request["checker"] = self.write("points.cpp", '#include "csitest.hpp"\nint main(int n,char** a){return csitest::check(n,a,[](auto&,auto& out,auto&){return csitest::decision::points(out.integer("score",0,100)/100.0);});}')
+		request["policy"] = str(TESTLIB.parents[1]/"judge/presets/oi.yaml")
+		self.assertEqual(self.execute(request)["scoring"]["score"],25)
+
 	def test_multilingual_author_programs(self):
 		draft = {
 			"default": "en", "en": {"title": "Echo", "body": "Echo one integer."},
@@ -299,11 +543,12 @@ int main(int argc, char** argv) {
 	def test_trial_runs_all_solutions_on_one_point(self):
 		draft = {
 			"default": "en", "en": {}, "time": 1, "memory": 64,
-			"cases": {"1": {"source": "manual", "in": "1"}, "2": {"source": "manual", "in": "2"}},
+			"cases": {"1": {"source": "manual", "in": "1"}, "2": {"source": "manual", "in": "1 1"}},
 			"trialPoint": "2", "trialSolution": "main",
 			"programs": {
 				"main": {"role": "main", "language": "c", "code": '#include <stdio.h>\nint main(){puts("2");}'},
-				"validator": {"role": "validator", "language": "c", "code": "int main(){}"},
+				"validator": {"role": "validator", "language": "cpp",
+					"code": (TESTLIB.parents[1] / "example/a-plus-b/validator.cpp").read_text()},
 				"wrong": {"role": "WA", "language": "c", "code": '#include <stdio.h>\nint main(){puts("0");}'},
 			},
 		}
@@ -315,6 +560,120 @@ int main(int argc, char** argv) {
 			report = json.loads(db.execute("SELECT result FROM jobs").fetchone()[0])
 			self.assertCountEqual([(r["point"], r["program"], r["actual"]) for r in report["rows"]],
 				[("2", "main", "AC"), ("2", "wrong", "WA")])
+
+	def test_multicase_markup_and_malformed_index(self):
+		data = "2\r\n3\r\na b\r\n1\r\nx"
+		validator = """#include "csitest.hpp"
+int main() {
+	return csitest::validate([](auto& in) {
+		int t = in.integer("t", 1, 2);
+		in.newline();
+		while (t--) in.test_case([](auto& row) {
+			auto length = row.integer("length", 1, 3);
+			row.newline();
+			auto line = row.line("text");
+			row.require(line.size() == length, "wrong length");
+			row.feature("spaces", line.find(' ') != line.npos);
+		});
+	});
+}"""
+		draft = {"default":"en", "en":{}, "trialPoint":"9", "time":2, "memory":128,
+			"cases":{"9":{"source":"manual","in":data}},
+			"programs":{"validator":{"role":"validator","language":"cpp","code":validator},
+			"main":{"role":"main","language":"c","code":"int main(){}"}}}
+		with sqlite3.connect(self.work / "oj.sqlite") as db:
+			db.executescript((TESTLIB.parents[1] / "server/schema.sql").read_text())
+			def trial(passed=True):
+				job = db.execute("INSERT INTO jobs(kind,rev,payload) VALUES('trial',1,?)",(json.dumps(draft),)).lastrowid
+				db.commit()
+				subprocess.run([BINARY,"worker-once",self.work,TESTLIB],check=True,timeout=90)
+				report = json.loads(db.execute("SELECT result FROM jobs WHERE id=?", (job,)).fetchone()[0])
+				self.assertEqual(report.get("passed"),passed,report)
+				return report
+			rejected = trial(False)
+			self.assertEqual(rejected["rows"][-1]["actual"], "输入非法")
+			self.assertIn("line 1, column 2: expected LF", rejected["rows"][-1]["detail"])
+			draft["programs"]["validator"]["code"] = validator.replace("int t =", "in.allow_crlf(); int t =")
+			report = trial()
+			self.assertEqual(report["insights"]["markup"], [{"point":"9","slot":1,"groups":2}])
+			root = self.work / "artifacts" / report["markupAttempt"] / "case-1"
+			raw = (root / "input").read_bytes()
+			import struct
+			spans = struct.iter_unpack("<QQ", (root / "markup.idx").read_bytes())
+			self.assertEqual([raw[a:b] for a,b in spans], [b"3\r\na b\r\n", b"1\r\nx"])
+			self.assertEqual(report["insights"]["features"], [{"name":"spaces","hit":"9"}])
+			draft["programs"]["validator"]["code"] = r'''#include <fstream>
+int main(){std::ofstream("catsilicide-observations") << "catsilicide-observations-1\nM\t0\t999999\ncomplete\n";}'''
+			bad = trial()["insights"]
+			self.assertTrue(bad["partial"])
+			self.assertEqual(bad["markup"], [])
+
+	def test_polygon_overview_and_sparse_markup(self):
+		data = "2\n3\n!c3;\\wow\n1\nend\n"
+		source = r'''#include "testlib.h"
+int main(int argc, char** argv) {
+	registerValidation(argc, argv);
+	addFeature("slash");
+	addFeature("empty");
+	int n = inf.readInt(1, 2, "count");
+	inf.readEoln();
+	for (int i = 0; i < n; ++i) {
+		setTestCase(i ? 7 : 100001);
+		inf.readInt(1, 3, "value");
+		inf.readEoln();
+		auto line = inf.readLine();
+		if (line.find('\\') != std::string::npos) feature("slash");
+	}
+	inf.readEof();
+}'''
+		draft = {"default":"en", "en":{}, "trialPoint":"9", "time":2, "memory":128,
+			"cases":{"9":{"source":"manual","in":data}},
+			"programs":{"validator":{"role":"validator","language":"cpp","code":source},
+			"main":{"role":"main","language":"c","code":"int main(){}"}}}
+		with sqlite3.connect(self.work / "oj.sqlite") as db:
+			db.executescript((TESTLIB.parents[1] / "server/schema.sql").read_text())
+			def trial():
+				job = db.execute("INSERT INTO jobs(kind,rev,payload) VALUES('trial',1,?)",(json.dumps(draft),)).lastrowid
+				db.commit()
+				subprocess.run([BINARY,"worker-once",self.work,TESTLIB],check=True,timeout=90)
+				result = json.loads(db.execute("SELECT result FROM jobs WHERE id=?", (job,)).fetchone()[0])
+				self.assertTrue(result["passed"],result)
+				return result
+			result = trial()
+			stats = result["insights"]
+			self.assertFalse(stats["partial"],stats)
+			self.assertEqual(stats["bounds"],[
+				{"name":"count","low":"1","high":"2","lowHit":"","highHit":"9"},
+				{"name":"value","low":"1","high":"3","lowHit":"9","highHit":"9"}])
+			self.assertEqual(stats["features"],[{"name":"empty","hit":""},{"name":"slash","hit":"9"}])
+			self.assertEqual(stats["variables"],["count","value"])
+			self.assertEqual(stats["markup"],[{"point":"9","slot":1,"groups":2,"ids":[7,100001]}])
+			import struct
+			root = self.work / "artifacts" / result["markupAttempt"] / "case-1"
+			raw = (root / "input").read_bytes()
+			spans = struct.iter_unpack("<QQ",(root / "markup.idx").read_bytes())
+			self.assertEqual([raw[a:b] for a,b in spans],[b"1\nend\n",b"3\n!c3;\\wow\n"])
+			# Upstream truncates its serialized Markup at a NUL. Keep the valid Overview
+			# and never offer slices derived from an incomplete file.
+			draft["cases"]["9"]["in"] = data.replace("end","x\x00y")
+			stats = trial()["insights"]
+			self.assertTrue(stats["partial"])
+			self.assertEqual(stats["markup"],[])
+			self.assertEqual(stats["features"],[{"name":"empty","hit":""},{"name":"slash","hit":"9"}])
+			draft["programs"]["validator"]["code"] = source.replace("addFeature(\"slash\");",
+				'if (getenv("CATSILICIDE_POLYGON_REPORTS")) quitf(_fail,"diagnostic run failed"); addFeature("slash");')
+			stats = trial()["insights"]
+			self.assertTrue(stats["partial"])
+			self.assertEqual(stats["reported"],0)
+			# Escaping every '!' makes the upstream report larger than the normal 8 MiB stdout limit.
+			draft["programs"]["validator"]["code"] = source
+			line = "!" * (4 * 1024 * 1024 + 32)
+			draft["cases"]["9"]["in"] = "2\n3\n" + line + "\n1\nend\n"
+			result = trial()
+			self.assertFalse(result["insights"]["partial"],result)
+			root = self.work / "artifacts" / result["markupAttempt"] / "case-1"
+			start, end = struct.unpack_from("<QQ",(root / "markup.idx").read_bytes(),16)
+			self.assertEqual((root / "input").read_bytes()[start:end],("3\n"+line+"\n").encode())
 
 	def test_expected_wa_requires_a_wrong_answer(self):
 		draft = {
@@ -344,6 +703,60 @@ int main(int argc, char** argv) {
 					self.assertIsNone(snapshot)
 					actual = [(r["program"], r["point"], r["actual"]) for r in report["rows"]]
 					self.assertIn(("wrong", point, expected), actual, report)
+
+	def test_expected_partial_uses_whole_problem_score(self):
+		policy = """evaluation: {stop: never}
+scoring:
+    rawMaximum: 5
+    groups:
+        - {id: small, points: 30, method: all, cases: [1]}
+        - {id: full, points: 70, method: min, cases: [2], requires: [small]}"""
+		echo = '#include <stdio.h>\nint main(){int n; scanf("%d",&n); printf("%d",n);}'
+		checker = r'''#include "csitest.hpp"
+int main(int argc,char** argv) {
+	return csitest::check(argc,argv,[](auto&,auto& out,auto& ans) {
+		auto value=out.integer("value",0,99);
+		if(value==99) return csitest::decision::fail("checker failed");
+		return csitest::decision::points(value==ans.integer("answer",1,2) ? 5 : 0);
+	});
+}'''
+		draft = {"default":"en","en":{"title":"Echo","body":"Echo the input."},"time":1,"memory":128,
+			"cases":{str(n):{"source":"manual","in":str(n),"out":str(n)} for n in (1,2)},
+			"policy":policy,"programs":{"main":{"role":"main","language":"c","code":echo},
+				"validator":{"role":"validator","language":"c","code":"int main(){}"}}}
+		with sqlite3.connect(self.work/"oj.sqlite") as db:
+			db.executescript((TESTLIB.parents[1]/"server/schema.sql").read_text())
+			pid = db.execute("INSERT INTO problems(rev,draft) VALUES(1,'{}')").lastrowid
+			def work(kind,payload,version=None):
+				job = db.execute("INSERT INTO jobs(kind,problem,rev,payload,version) VALUES(?,?,1,?,?)",
+					(kind,pid,json.dumps(payload),version)).lastrowid
+				db.commit()
+				subprocess.run([BINARY,"worker-once",self.work,TESTLIB],check=True,timeout=90)
+				result,snap = db.execute("SELECT result,verified FROM jobs WHERE id=?",(job,)).fetchone()
+				return job,json.loads(result),snap
+			one = '#include <stdio.h>\nint main(){puts("1");}'
+			two = '#include <stdio.h>\nint main(){puts("2");}'
+			bad = '#include <stdio.h>\nint main(){int n; scanf("%d",&n); printf("%d",n==1?99:n);}'
+			for numeric,source,actual,score in [
+				(False,one,"POINTS",30), (True,echo,"AC",100),
+				(True,two,"零分",0), (True,bad,"JE",None),
+			]:
+				with self.subTest(actual=actual):
+					if numeric: draft["checker"] = {"kind":"custom","code":checker}
+					draft["programs"]["partial"] = {"role":"POINTS","language":"c","code":source}
+					job,report,snap = work("verify",draft)
+					row = next(r for r in report["rows"] if r["program"]=="partial" and r["point"]=="整题")
+					self.assertEqual(row["actual"],actual,report)
+					self.assertEqual(report["passed"],actual=="POINTS",report)
+					if score is not None:
+						earned,maximum = row["detail"].removeprefix("整题得分 ").split(" / ")
+						self.assertEqual((float(earned),float(maximum)),(score,100))
+					if actual=="POINTS":
+						version = db.execute("INSERT INTO versions(problem,rev,data,report) VALUES(?,1,?,?)",
+							(pid,snap,job)).lastrowid
+						_,submission,_ = work("submit",{"language":"c","source":source},version)
+						self.assertEqual(submission["scoring"]["score"],30,submission)
+					else: self.assertIsNone(snap)
 
 	def test_pending_studio_point_lifetime(self):
 		ref = "1/pending"
@@ -470,6 +883,25 @@ int main(int argc, char** argv) {
 		report = self.execute(request)
 		self.assertEqual(report["scoring"]["score"], 75)
 		self.assertEqual(report["cases"][0]["checker"]["points"], 0.5)
+		(self.work / "results").rename(self.work / "mean-only")
+		request["policy"] = self.write("groups.yaml", """evaluation: {stop: never}
+scoring:
+    groups:
+        - {id: gate, points: 20, method: all, cases: [a, b]}
+        - {id: extra, points: 25, method: all, cases: [c], requires: [gate]}
+        - {id: advanced, points: 5, method: min, cases: [d], requires: [extra]}
+        - {id: floor, points: 40, method: min, cases: [e, f]}
+        - {id: average, points: 10, method: mean, cases: [g, h]}
+""")
+		for key, value in {"c":"10", "d":"10", "e":"10", "f":"5", "g":"0", "h":"10"}.items():
+			request["cases"][key] = {"input":self.write(key+".in",value),"answer":self.write(key+".ans","")}
+		for value, gate_scores, total in [("5", [0,0,0], 25), ("10", [20,25,5], 75)]:
+			self.write("a.in",value)
+			score = self.execute(request)["scoring"]
+			self.assertEqual([group["score"] for group in score["groups"]],gate_scores+[20,5])
+			self.assertEqual([group["eligible"] for group in score["groups"]],[True,value=="10",value=="10",True,True])
+			self.assertEqual((score["score"],score["maximum"]),(total,100))
+			(self.work / "results").rename(self.work / ("gate-"+value))
 
 
 if __name__ == "__main__":

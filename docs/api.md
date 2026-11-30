@@ -23,7 +23,7 @@
 
 ## 工作台的一次写入
 
-`/studio/:pid` 使用稳定的草稿 ID，`/p/:pid` 使用首次发布时分配的题号。删除未发布草稿使用 POST `/studio/:pid/delete`，携带当前 `rev` 和令牌。工作台的 `data.p.rev` 是检测并发修改的保存标记，`data.p.revision` 是提交整题验题的修订号。首次验题前修订号为 0。
+`/studio/:pid` 使用稳定的草稿 ID，`/p/:pid` 使用首次发布时分配的题号。删除未发布草稿使用 POST `/studio/:pid/delete`，携带当前 `rev` 和令牌。工作台的 `data.canEdit` 表示当前用户能否编辑。管理员可读取他人题目的完整工作台，只有创建人可以修改草稿。工作台的 `data.p.rev` 是检测并发修改的保存标记，`data.p.revision` 是提交整题验题的修订号。首次验题前修订号为 0。
 
 以「修改题面后验题」为例，保留同一会话并使用以下顺序。
 
@@ -41,7 +41,8 @@
 | GET `/`、`/help`                           | 首页与帮助页面数据；站内帮助正文随前端构建                                                                                                    |
 | GET/POST `/profile`                        | 读取个人资料、进度与参赛记录，更新个人资料                                                                                                    |
 | POST `/p/:pid/access`                      | 管理员设置已发布题目的对外可见性                                                                                                              |
-| GET `/studio/:pid/preview?lang=en`         | 有维护权限的用户预览草稿                                                                                                                      |
+| GET `/studio/:pid/preview?lang=en`         | 创建人或管理员预览草稿                                                                                                                        |
 | GET `/studio/:pid/points/:id/:part`        | `part` 为 `in` 或 `out`。传入基础 `rev`，也可指定临时 `stage`。普通上传或导入点可下载，`preview=1` 返回限长预览；生成点需通过验题查看实际数据 |
 | GET `/studio/:pid/attachments/:digest`     | 在工作台读取草稿公开附件                                                                                                                      |
 | GET `/jobs/:jid/data`、`/jobs/:jid/output` | 前者供有权限的维护者读取已验证的点数据；后者用于下载保留期内的自测输出                                                                        |
+| GET `/jobs/:jid/markup/:point/:group`      | 题目维护者按报告、测试点和组号下载原始输入片段。材料过期返回 410，组号不存在返回 404。                                                        |

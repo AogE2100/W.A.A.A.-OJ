@@ -4,6 +4,8 @@ import type { Draft } from "../shared/problem.ts";
 import type { Pages } from "./types/page.ts";
 
 type Operation = { url: string; data: FormData };
+class RejectedEdit extends Error {}
+
 function action(form: HTMLFormElement) {
 	return (form.elements.namedItem("action") as HTMLInputElement | null)?.value ?? "";
 }
@@ -29,8 +31,10 @@ export function useStudioSession(
 	const touched = ref(false);
 	const csrf = inject<ComputedRef<string>>("csrf")!;
 	const baseline = new WeakMap<HTMLFormElement, string>();
+	const rejectedForms = new WeakMap<HTMLFormElement, string>();
+	let failedSave: string | undefined;
 	let leaving = false;
-	let stagingNavigation: { href?: string } | undefined;
+	let stagingNavigation: { link?: HTMLAnchorElement } | undefined;
 	let retry: { action: string; stage: string; request: string; signature: string } | undefined;
 	const endpoint = "/api/studio/" + props.p.id;
 	const forms = () => Array.from(root.value?.querySelectorAll("form") ?? []);
@@ -48,9 +52,12 @@ export function useStudioSession(
 	}
 	const dirty = computed(() => touched.value || !!stage.value);
 	const refreshAfterRender = () => {
-		void nextTick(refresh);
+		if (props.canEdit) void nextTick(refresh);
 	};
-	function editInput() {
+	function editInput(event?: Event) {
+		failedSave = undefined;
+		const form = event?.target instanceof Element ? event.target.closest("form") : null;
+		if (form) rejectedForms.delete(form);
 		// A replacement file can have the same name, size and timestamp as the previous selection.
 		retry = undefined;
 		refreshAfterRender();
@@ -83,43 +90,66 @@ export function useStudioSession(
 			data.delete("token");
 		} else data.set("token", csrf.value);
 		const res = await fetch(url, { method: "POST", headers, body: data });
-		if (!res.ok) throw Error(await res.text());
+		if (!res.ok) {
+			const message = await res.text();
+			if (staging && [400, 409, 413, 422].includes(res.status)) throw new RejectedEdit(message);
+			throw Error(message);
+		}
 		return res.json();
 	}
 	function operation(form: HTMLFormElement, submitter?: HTMLElement | null): Operation {
 		return { url: form.getAttribute("action")!, data: new FormData(form, submitter) };
 	}
 	async function finish(
-		kind: "verify" | "commit" | "trial",
+		kind: "verify" | "commit" | "trial" | "exit",
 		onSaved?: () => void,
 		trial?: { point: string },
 	) {
 		if (busy.value) return;
 		refresh();
-		if (kind === "commit" && !dirty.value) {
+		const exiting = kind === "exit";
+		const command = exiting ? "commit" : kind;
+		const pending = changed();
+		const sampleOps = samples();
+		const snapshot = JSON.stringify([stage.value, pending.map(signature), sampleOps]);
+		if (exiting && failedSave === snapshot) {
+			leaving = true;
+			onSaved!();
+			return;
+		}
+		if (command === "commit" && !dirty.value) {
 			onSaved!();
 			return;
 		}
 		busy.value = true;
 		showNotice("");
 		try {
-			const edited = changed();
-			const sampleOps = samples();
+			const edited = pending.filter(
+				(f) => !exiting || (rejectedForms.get(f) !== signature(f) && !f.matches(":invalid")),
+			);
 			const sig = JSON.stringify([stage.value, edited.map(signature), sampleOps, trial]);
-			if (!retry || retry.action !== kind || retry.signature !== sig) {
+			if (!retry || retry.action !== command || retry.signature !== sig) {
 				let parent = stage.value;
 				const ops = [
-					...edited.map((f) => operation(f)),
-					...sampleOps.map((f) => ({ url: endpoint, data: body(f) })),
+					...edited.map((form) => ({ op: operation(form), form })),
+					...sampleOps.map((f) => ({ op: { url: endpoint, data: body(f) }, form: undefined })),
 				];
-				for (const op of ops) parent = (await send(op, parent, true)).stage;
-				retry = { action: kind, stage: parent, request: crypto.randomUUID(), signature: sig };
+				for (const { op, form } of ops) {
+					try {
+						parent = (await send(op, parent, true)).stage;
+					} catch (e) {
+						if (!(e instanceof RejectedEdit)) throw e;
+						if (form) rejectedForms.set(form, signature(form));
+						if (!exiting) throw e;
+					}
+				}
+				retry = { action: command, stage: parent, request: crypto.randomUUID(), signature: sig };
 			}
 			const result = await send(
 				{
 					url: endpoint,
 					data: body({
-						action: kind,
+						action: command,
 						request: retry.request,
 						...trial,
 					}),
@@ -141,7 +171,9 @@ export function useStudioSession(
 			if (onSaved) onSaved();
 			else void go(result.destination);
 		} catch (e) {
-			showNotice(e instanceof Error ? e.message : "保存失败，请重试");
+			failedSave = command === "commit" && !(e instanceof RejectedEdit) ? snapshot : undefined;
+			const message = e instanceof Error ? e.message : "保存失败，请重试";
+			showNotice(failedSave ? message + "。点击退出可放弃未保存的修改。" : message);
 			busy.value = false;
 		}
 	}
@@ -149,7 +181,7 @@ export function useStudioSession(
 		const form = event.target as HTMLFormElement;
 		event.preventDefault();
 		event.stopPropagation();
-		if (busy.value) return;
+		if (!props.canEdit || busy.value) return;
 		const kind = action(form);
 		if (kind === "trial") {
 			const point = new FormData(form, event.submitter).get("point");
@@ -181,6 +213,7 @@ export function useStudioSession(
 				void go(result.destination);
 				return;
 			}
+			failedSave = undefined;
 			stage.value = result.stage;
 			d.value = result.draft as Draft;
 			reset(kind);
@@ -189,14 +222,21 @@ export function useStudioSession(
 				if (!editedBefore.has(current)) baseline.set(current, signature(current));
 			refresh();
 		} catch (e) {
-			stagingNavigation = undefined;
+			if (e instanceof RejectedEdit) rejectedForms.set(form, signature(form));
+			if (!stagingNavigation?.link?.hasAttribute("data-studio-exit")) stagingNavigation = undefined;
 			showNotice(e instanceof Error ? e.message : "操作失败，请重试");
 		} finally {
 			if (!leaving) busy.value = false;
-			const href = stagingNavigation?.href;
+			const link = stagingNavigation?.link;
 			stagingNavigation = undefined;
-			if (href) await finish("commit", () => void go(href, true));
+			if (link) await leaveThrough(link);
 		}
+	}
+	function leaveThrough(link: HTMLAnchorElement) {
+		return finish(
+			link.hasAttribute("data-studio-exit") ? "exit" : "commit",
+			() => void go(link.href, true),
+		);
 	}
 	function navigate(event: MouseEvent) {
 		const link = event.target instanceof Element ? event.target.closest("a") : null;
@@ -221,8 +261,8 @@ export function useStudioSession(
 		refresh();
 		if (!busy.value && !dirty.value) return;
 		event.preventDefault();
-		if (stagingNavigation) stagingNavigation.href ??= link.href;
-		else void finish("commit", () => void go(link.href, true));
+		if (stagingNavigation) stagingNavigation.link ??= link;
+		else void leaveThrough(link);
 	}
 	function unload(event: BeforeUnloadEvent) {
 		if (!leaving && (busy.value || stage.value || changed().length || samples().length)) {
@@ -235,7 +275,7 @@ export function useStudioSession(
 	}
 	// History navigation can leave the editor without a link click.
 	const removeGuard = router.beforeEach(async (to, from) => {
-		if (leaving || to.fullPath.split("#")[0] === from.fullPath.split("#")[0]) return;
+		if (!props.canEdit || leaving || to.fullPath.split("#")[0] === from.fullPath.split("#")[0]) return;
 		let saved = false;
 		await finish("commit", () => {
 			saved = true;
@@ -243,6 +283,7 @@ export function useStudioSession(
 		return saved;
 	});
 	onMounted(() => {
+		if (!props.canEdit) return;
 		remember();
 		document.addEventListener("click", navigate, true);
 		window.addEventListener("beforeunload", unload);

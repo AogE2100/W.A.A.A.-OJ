@@ -84,7 +84,76 @@ try {
 			[3, 1],
 		);
 	}
-	console.log("PASS 比赛和题单均按搜索、删除及调整后的顺序创建");
+	const baseURL = new URL(page.url()).origin;
+	const token = (await (await page.request.get("/api/lists")).json()).token;
+	const start = Math.floor(Date.now() / 1000) + 3600;
+	const created = await page.request.post("/api/contests", {
+		form: {
+			token,
+			name: "公开训练",
+			starts: start,
+			ends: start + 3600,
+			problems: "1000",
+			externalOpen: "1",
+		},
+		maxRedirects: 0,
+	});
+	assert.equal(created.status(), 303);
+	run("UPDATE problems SET external_open=1 WHERE number=1000");
+	const guest = await browser.newPage({ baseURL });
+	await guest.goto("/contests");
+	await guest.getByRole("link", { name: "公开训练" }).waitFor();
+	assert.equal(await guest.getByRole("link", { name: "选题验收" }).count(), 0);
+	assert.equal(await guest.getByRole("link", { name: "题单", exact: true }).count(), 0);
+	assert.equal(await guest.getByRole("link", { name: "提交", exact: true }).count(), 0);
+	await guest.getByRole("link", { name: "公开训练" }).click();
+	await guest.getByRole("heading", { name: "公开训练" }).waitFor();
+	assert.equal((await guest.request.get("/api/contests/1")).status(), 404);
+	await guest.getByRole("link", { name: "题库", exact: true }).click();
+	await guest.getByRole("link", { name: "潮汐", exact: true }).waitFor();
+	assert.equal(await guest.getByRole("link", { name: "折线", exact: true }).count(), 0);
+	assert.equal((await guest.request.get("/api/p/1001")).status(), 404);
+	for (const path of ["/lists", "/lists/1", "/history"]) {
+		assert.equal((await guest.request.get("/api" + path)).status(), 401);
+		await guest.goto(path);
+		await guest.waitForURL("**/account/login?reason=required");
+	}
+	run("INSERT INTO users(name,password,external) VALUES('reader',?,1)", passwordHash("reader-pass"));
+	await guest.getByLabel("账号", { exact: true }).fill("reader");
+	await guest.getByLabel("密码").fill("reader-pass");
+	await guest.getByRole("button", { name: "确认" }).click();
+	await guest.waitForURL("**/contests");
+	await guest.getByRole("link", { name: "题单", exact: true }).click();
+	await guest.getByRole("cell", { name: "公开", exact: true }).waitFor();
+	await guest.getByRole("link", { name: "选题验收" }).click();
+	await guest.getByRole("link", { name: "潮汐" }).waitFor();
+	assert.equal(await guest.getByRole("link", { name: "距离" }).count(), 0);
+	const readerToken = (await (await guest.request.get("/api/lists/1")).json()).token;
+	const denied = await guest.request.post("/api/lists/1", {
+		form: { token: readerToken, action: "delete", rev: 1 },
+	});
+	assert.equal(denied.status(), 403);
+	await guest.close();
+
+	await page.getByText("编辑题单", { exact: true }).click();
+	page.once("dialog", (dialog) => dialog.dismiss());
+	await page.getByRole("button", { name: "删除题单" }).click();
+	const stale = await page.request.post("/api/lists/1", { form: { token, action: "delete", rev: 0 } });
+	assert.equal(stale.status(), 409);
+	assert.equal((await (await page.request.get("/api/lists/1")).json()).data.problems.length, 2);
+	page.once("dialog", (dialog) => dialog.accept());
+	await page.getByRole("button", { name: "删除题单" }).click();
+	await page.waitForURL("**/lists");
+	await page.getByText("暂无可查看的题单").waitFor();
+	assert.equal((await page.request.get("/api/lists/1")).status(), 404);
+	assert.equal((await page.request.get("/api/p/1000")).status(), 200);
+	const replacement = await page.request.post("/api/lists", {
+		form: { token, title: "新题单", problems: "1000" },
+		maxRedirects: 0,
+	});
+	assert.equal(replacement.status(), 303);
+	assert.equal((await page.request.get("/api/lists/1")).status(), 404);
+	console.log("PASS 比赛与题单选题、访客可见范围、题单登录和删除");
 } finally {
 	await browser.close();
 	server.closeAllConnections();
