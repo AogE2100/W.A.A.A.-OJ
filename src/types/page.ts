@@ -162,6 +162,7 @@ export type Pages = {
 		list: { id: number; title: string; teamName: string | null; team_public: number; revision: number };
 		canEdit: boolean;
 		canChangeVisibility: boolean;
+		problemChoices: ProblemChoice[];
 		problems: { id: number; title: string; solved: number }[];
 	};
 	profile: {

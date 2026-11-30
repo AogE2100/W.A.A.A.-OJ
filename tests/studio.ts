@@ -78,7 +78,12 @@ try {
 	await page.goto(base + "/p/1000");
 	await page.getByRole("heading", { name: "旧题", exact: true }).waitFor();
 	assert.equal(await page.getByRole("heading", { name: "题目背景" }).count(), 0);
-	assert.equal(await page.getByRole("heading", { name: "样例说明" }).count(), 0);
+	async function checkNotes(text?: string) {
+		const heading = page.getByRole("heading", { name: "说明", exact: true });
+		assert.equal(await heading.count(), text ? 1 : 0);
+		if (text) await page.getByText(text, { exact: true }).waitFor();
+	}
+	await checkNotes();
 	const submitOld = async () =>
 		Number(
 			(await post("/p/1000", { version: 21, code: "int main(){}" }, 303))
@@ -101,11 +106,15 @@ try {
 			title: "新题",
 			background: "运动会即将开始。",
 			body: "计算**总用时**。\n\n| 队员 | 时间 |\n| --- | --- |\n| A | 1 |",
-			input: "两个整数，分别表示两名队员的用时。",
-			output: "输出总用时。",
+			input: "输入两个以空格分隔的整数 $a,b$。",
+			output: "输出一个整数，表示 $a+b$。",
 			explanation: "两名队员各用时一分钟，总用时为两分钟。",
 		},
-		en: { title: "Relay", explanation: "Add `1 + 1`.", attachments: "Race notes." },
+		en: {
+			title: "Relay",
+			explanation: "Keep `$a+b$` literal.\n\n$$\na+b\n$$",
+			attachments: "Race notes.",
+		},
 		publicFiles: [{ name: "race notes.txt", digest: "relay-notes" }],
 		samples: [
 			{ input: "1 1", output: "2" },
@@ -132,12 +141,19 @@ try {
 	await page.reload();
 	await page.getByRole("heading", { name: "题目背景" }).waitFor();
 	await page.getByText("运动会即将开始。", { exact: true }).waitFor();
-	for (const name of ["题目描述", "输入格式", "输出格式", "样例输入", "样例输出", "样例说明"])
+	for (const name of ["题目描述", "输入格式", "输出格式", "样例输入", "样例输出"])
 		await page.getByRole("heading", { name, exact: true }).first().waitFor();
-	await page.getByText(second.zh.explanation, { exact: true }).waitFor();
+	await checkNotes(second.zh.explanation);
 	// The reader copies the localized source, including untranslated fields and literal sample data.
 	await page.getByRole("link", { name: "English", exact: true }).click();
+	await page.getByRole("heading", { name: "Relay", exact: true }).waitFor();
 	await page.getByRole("cell", { name: "A", exact: true }).waitFor();
+	await page.getByText("$a+b$", { exact: true }).waitFor();
+	const formulas = page.getByRole("math");
+	assert.deepEqual(
+		(await formulas.locator("annotation").allTextContents()).map((value) => value.trim()),
+		["a,b", "a+b", "a+b"],
+	);
 	await context.grantPermissions(["clipboard-write", "clipboard-read"], { origin: base });
 	await page.getByRole("button", { name: "复制题面", exact: true }).click();
 	await page.getByText("已复制 Markdown 题面", { exact: true }).waitFor();
@@ -153,9 +169,9 @@ try {
 			"## Description",
 			"计算**总用时**。\n\n| 队员 | 时间 |\n| --- | --- |\n| A | 1 |",
 			"## Input Format",
-			"两个整数，分别表示两名队员的用时。",
+			"输入两个以空格分隔的整数 $a,b$。",
 			"## Output Format",
-			"输出总用时。",
+			"输出一个整数，表示 $a+b$。",
 			"## Sample 1",
 			"### Sample Input",
 			"```\n1 1\n```",
@@ -166,8 +182,8 @@ try {
 			"````\n```\n  x\n````",
 			"### Sample Output",
 			"```\n**literal**\n```",
-			"## Sample Explanation",
-			"Add `1 + 1`.",
+			"## Notes",
+			"Keep `$a+b$` literal.\n\n$$\na+b\n$$",
 			"## Attachments",
 			"Race notes.",
 			`- [race notes.txt](<${base}/api/p/1000/attachments/${published}/relay-notes?name=race+notes.txt>)`,

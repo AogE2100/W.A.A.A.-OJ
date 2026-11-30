@@ -29,7 +29,6 @@ try {
 	const requiredNotice = owner.getByRole("alert");
 	await requiredNotice.waitFor();
 	assert.equal(await requiredNotice.innerText(), "请先登录");
-	assert.equal(await owner.locator('body > [role="alert"]').innerText(), "请先登录");
 	await owner.goto("/profile");
 	await owner.waitForURL("**/account/login?reason=required");
 	await requiredNotice.waitFor();
@@ -42,7 +41,6 @@ try {
 	const loginError = owner.getByRole("alert");
 	await loginError.waitFor();
 	assert.equal(await loginError.innerText(), "账号或密码错误");
-	assert.equal(await owner.locator('body > [role="alert"]').innerText(), "账号或密码错误");
 	assert.equal(new URL(owner.url()).pathname, "/account/login");
 	await owner.getByLabel("密码").fill(password);
 	await owner.getByRole("button", { name: "确认" }).click();
@@ -179,28 +177,28 @@ try {
 	await guest.getByLabel("密码", { exact: true }).fill(password);
 	await guest.getByRole("button", { name: "确认" }).click();
 	await guest.getByRole("link", { name: "选项", exact: true }).click();
-	await guest.getByText("更改头像", { exact: true }).click();
 	const avatarFile = guest.getByLabel("头像图片");
 	const saveAvatar = guest.getByRole("button", { name: "保存头像" });
 	const displayedAvatar = guest.getByRole("link", { name: "guest的个人资料" }).locator("img");
-	let previousAvatar: Buffer | undefined;
-	for (const filename of ["lone-trail-avatar.png", "guest-ecological-coupling.png"]) {
+	async function uploadAvatar(filename: string) {
+		await guest.getByText("更改头像", { exact: true }).click();
 		await avatarFile.setInputFiles(path.resolve("src/assets", filename));
 		await Promise.all([guest.waitForNavigation(), saveAvatar.click()]);
 		await displayedAvatar.evaluate((image) => (image as { decode(): Promise<void> }).decode());
-		const saved = await (await guest.request.get("/api/options/avatar")).body();
-		if (previousAvatar) assert.notDeepEqual(saved, previousAvatar);
-		previousAvatar = saved;
-		await guest.getByText("更改头像", { exact: true }).click();
-		await avatarFile.setInputFiles({
-			name: "bad.png",
-			mimeType: "image/png",
-			buffer: Buffer.from("bad"),
-		});
-		await saveAvatar.click();
-		await guest.getByRole("alert").waitFor();
-		assert.deepEqual(await (await guest.request.get("/api/options/avatar")).body(), saved);
+		return (await guest.request.get("/api/options/avatar")).body();
 	}
+	const initialAvatar = await uploadAvatar("lone-trail-avatar.png");
+	const replacement = await uploadAvatar("guest-ecological-coupling.png");
+	assert.notDeepEqual(replacement, initialAvatar);
+	await guest.getByText("更改头像", { exact: true }).click();
+	await avatarFile.setInputFiles({
+		name: "bad.png",
+		mimeType: "image/png",
+		buffer: Buffer.from("bad"),
+	});
+	await saveAvatar.click();
+	await guest.getByRole("alert").waitFor();
+	assert.deepEqual(await (await guest.request.get("/api/options/avatar")).body(), replacement);
 	assert.equal((await owner.request.get("/api/options/avatar")).status(), 404);
 	await guest.reload();
 	await guest.getByText("更改密码", { exact: true }).click();

@@ -86,7 +86,7 @@ function confirmDelete(event: Event) {
 		</div>
 		<details v-if="detail.canEdit" class="sheet activity-section">
 			<summary>编辑题单</summary>
-			<Form inline-feedback :revision="detail.list.revision">
+			<Form id="edit-list" inline-feedback :revision="detail.list.revision">
 				<label
 					>题单名称<input name="title" :value="detail.list.title" required maxlength="100"
 				/></label>
@@ -97,24 +97,26 @@ function confirmDelete(event: Event) {
 					:default-value="detail.list.team_public ? 'public' : 'private'"
 					:options="visibilityOptions"
 				/>
-				<label
-					>题号（按顺序填写，空格分隔）<textarea
-						name="problems"
-						rows="3"
-						:value="detail.problems.map((p) => p.id).join(' ')"
-						:required="detail.problems.length > 0"
-					></textarea>
-				</label>
-				<button>保存题单</button>
+				<ProblemPicker
+					name="problems"
+					label="题目"
+					:choices="detail.problemChoices"
+					:initial-selection="
+						detail.problems.map((p) => ({ id: p.id, number: p.id, title: p.title }))
+					"
+				/>
 			</Form>
-			<Form
-				inline-feedback
-				action-name="delete"
-				:revision="detail.list.revision"
-				@submit.capture="confirmDelete"
-			>
-				<button>删除题单</button>
-			</Form>
+			<div class="list-actions">
+				<button type="submit" form="edit-list">保存题单</button>
+				<Form
+					inline-feedback
+					action-name="delete"
+					:revision="detail.list.revision"
+					@submit.capture="confirmDelete"
+				>
+					<button>删除题单</button>
+				</Form>
+			</div>
 		</details>
 	</template>
 </template>

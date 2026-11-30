@@ -154,6 +154,13 @@ function teamVisibility(value: unknown, current: number) {
 	if (value === "public") return 1;
 	return reject("题单可见范围无效");
 }
+function listProblemChoices(res: Response) {
+	return all(
+		`SELECT p.number AS id,p.number,${versionTitle} AS title FROM problems p JOIN versions v ON v.id=p.published
+		WHERE (?=0 OR p.external_open=1) ORDER BY p.number`,
+		Number(externalViewer(res)),
+	);
+}
 teamsLists.get("/lists", (_req, res) => {
 	const uid = logged(res);
 	const teams = all(`SELECT t.id,t.name ${membership} AND m.joined=1 ORDER BY t.id`, uid);
@@ -161,14 +168,7 @@ teamsLists.get("/lists", (_req, res) => {
 	page(res, "lists", {
 		teams,
 		canPublic,
-		problemChoices:
-			canPublic || teams.length
-				? all(
-						`SELECT p.number AS id,p.number,${versionTitle} AS title FROM problems p JOIN versions v ON v.id=p.published
-					WHERE (?=0 OR p.external_open=1) ORDER BY p.number`,
-						Number(externalViewer(res)),
-					)
-				: [],
+		problemChoices: canPublic || teams.length ? listProblemChoices(res) : [],
 		items: all(
 			`SELECT l.id,l.title,t.name AS team,l.team_public AS teamPublic,(SELECT count(*) FROM list_problems p JOIN problems item ON item.id=p.problem WHERE p.list=l.id AND (?=0 OR item.external_open=1)) AS total,
 				(SELECT count(*) FROM list_problems p JOIN problems item ON item.id=p.problem WHERE p.list=l.id AND (?=0 OR item.external_open=1) AND EXISTS
@@ -192,7 +192,13 @@ teamsLists.get("/lists/:lid", (req, res) => {
 		list.id,
 		Number(externalViewer(res)),
 	);
-	page(res, "list", { list, canEdit, canChangeVisibility, problems });
+	page(res, "list", {
+		list,
+		canEdit,
+		canChangeVisibility,
+		problems,
+		problemChoices: canEdit ? listProblemChoices(res) : [],
+	});
 });
 teamsLists.post(["/lists", "/lists/:lid"], (req, res) => {
 	const uid = logged(res),
@@ -268,7 +274,7 @@ teamsLists.post(["/lists", "/lists/:lid"], (req, res) => {
 			}
 			run("DELETE FROM list_problems WHERE list=?", lid);
 		}
-		if (!ids.length) reject("请按顺序填写题号");
+		if (!ids.length) reject("请至少添加一道题目");
 		for (const [i, pid] of ids.entries()) run("INSERT INTO list_problems VALUES(?,?,?)", lid, pid, i);
 		return "/lists/" + lid;
 	});

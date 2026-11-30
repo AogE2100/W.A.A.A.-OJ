@@ -162,7 +162,7 @@ const fields = {
 	body: "题目描述",
 	input: "输入格式",
 	output: "输出格式",
-	explanation: "样例说明",
+	explanation: "说明",
 	attachments: "公开附件说明",
 };
 const roles = {
