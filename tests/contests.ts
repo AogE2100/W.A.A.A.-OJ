@@ -215,9 +215,8 @@ try {
 		language: "c",
 		code: '#include <stdio.h>\nint main(){puts("5");}',
 	});
-	const jobId = Number(jobUrl.split("/").at(-1));
-	await cap.get("jobs/" + jobId);
-	await solo.get("jobs/" + jobId, "denied");
+	const jobId = (await cap.get(jobUrl.slice(1))).j.id;
+	await solo.get(jobUrl.slice(1), "denied");
 	const start = now - 3600;
 	const older = (minute: number, verdict: string) => {
 		const id = run(
@@ -231,7 +230,7 @@ try {
 	older(5, "WA");
 	older(6, "CE");
 	older(7, "JE");
-	assert.equal((await member.get("")).jobs[0].id, Number(jobUrl.split("/").at(-1)));
+	assert.equal((await member.get("")).jobs[0].submissionNumber, Number(jobUrl.split("/").at(-1)));
 	assert.deepEqual((await author.get("")).jobs, []);
 	assert.deepEqual((await guest.get("")).jobs, []);
 	finishJob(jobId, "AC");
@@ -242,7 +241,7 @@ try {
 	assert.equal(c.jobs[0].elapsedSeconds, 7 * 60);
 	await outsider.get("p/1000/submit?contest=1");
 	await outsider.get("p/1000?contest=999", "denied");
-	await outsider.get("jobs/" + jobId, "denied");
+	await outsider.get(jobUrl.slice(1), "denied");
 	const answers = (await member.get("p/1002/submit?contest=1")).p;
 	assert.equal(
 		(await member.http.get("p/1002/inputs/" + answers.published + "/1?contest=1")).status(),
@@ -259,22 +258,15 @@ try {
 		language: "c",
 		code: "int main(){}",
 	});
-	assert.equal((await outsider.get(externalJob.slice(1))).j.contest, 1);
+	const external = (await outsider.get(externalJob.slice(1))).j;
+	assert.equal(external.contest, 1);
 	await outsider.get("p/1002/inputs/" + answers.published + "/1", "denied");
 	assert.equal(
 		(await outsider.http.get("p/1002/inputs/" + answers.published + "/1?contest=1")).status(),
 		200,
 	);
-	run(
-		"UPDATE jobs SET state='done',result=? WHERE id=?",
-		JSON.stringify({ verdict: "WA" }),
-		Number(externalJob.split("/").at(-1)),
-	);
-	run(
-		"UPDATE jobs SET created=datetime(?,'unixepoch') WHERE id=?",
-		start + 50 * 60,
-		Number(externalJob.split("/").at(-1)),
-	);
+	run("UPDATE jobs SET state='done',result=? WHERE id=?", JSON.stringify({ verdict: "WA" }), external.id);
+	run("UPDATE jobs SET created=datetime(?,'unixepoch') WHERE id=?", start + 50 * 60, external.id);
 	run("UPDATE contest_settings SET ends_at=? WHERE contest=1", now - 150);
 	run("UPDATE jobs SET created=datetime(?,'unixepoch') WHERE id=?", start + 55 * 60, jobId);
 	const answerJob = Number((await upload.json()).job);
@@ -305,7 +297,7 @@ try {
 		language: "c",
 		code: "int main(){}",
 	});
-	finishJob(Number(practice.split("/").at(-1)), "WA");
+	finishJob((await outsider.get(practice.slice(1))).j.id, "WA");
 	const practiceResult = await outsider.get(practice.slice(1));
 	for (const [viewer, solved] of [
 		[member, 1],
@@ -473,7 +465,7 @@ try {
 		language: "c",
 		code: "int main(){}",
 	});
-	const id = Number(submitted.split("/").at(-1));
+	const id = (await solo.get(submitted.slice(1))).j.id;
 	assert.equal(await (await solo.http.get(download)).text(), "比赛手册");
 	finishJob(id, "WA");
 	const performance = (await solo.get(submitted.slice(1))).r.run;

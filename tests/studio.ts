@@ -82,13 +82,15 @@ try {
 	run("UPDATE problems SET published=21 WHERE id=1");
 	await page.goto(base + "/p/1000");
 	await page.getByRole("heading", { name: "旧题", exact: true }).waitFor();
-	const submitOld = async () =>
-		Number(
+	const submitOld = async () => {
+		const number = Number(
 			(await post("/p/1000", { version: 21, code: "int main(){}" }, 303))
 				.headers()
 				.location.split("/")
 				.pop(),
 		);
+		return one("SELECT id FROM jobs WHERE submission_number=?", number)!.id;
+	};
 	const history = await submitOld(),
 		queued = await submitOld();
 	run("UPDATE jobs SET state='done',result=? WHERE id=?", JSON.stringify({ verdict: "AC" }), history);
@@ -184,12 +186,13 @@ try {
 	assert.ok(download);
 	assert.equal(await (await page.request.get(download[1])).text(), "relay rules");
 	assert.equal(problem.d.time, 4);
-	const newJob = Number(
+	const newNumber = Number(
 		(await post("/p/1000", { version: published, code: "int main(){}" }, 303))
 			.headers()
 			.location.split("/")
 			.pop(),
 	);
+	const newJob = one("SELECT id FROM jobs WHERE submission_number=?", newNumber)!.id;
 	for (const [job, data, state] of [
 		[history, raw, "done"],
 		[queued, raw, "queued"],
@@ -660,7 +663,8 @@ try {
 	await commands.fill(plan.replace("9223372036854775807", "9223372036854775808"));
 	await page.getByRole("button", { name: "加入生成计划" }).click();
 	await page.getByRole("alert").filter({ hasText: "种子" }).waitFor();
-	assert.deepEqual((await read(generation)).d.cases, setup.cases);
+	const originalPoint = await page.request.get(base + "/api" + generation + "/points/1/in?rev=1");
+	assert.equal(await originalPoint.text(), "original");
 	await commands.fill(plan);
 	await page.getByRole("button", { name: "加入生成计划" }).click();
 	await page.getByRole("alert").filter({ hasText: "同编号" }).waitFor();
@@ -836,7 +840,11 @@ try {
 	assert.equal(await pointRow("3").count(), 0);
 	await zipForm.getByLabel("允许替换同编号的已有测试点").check();
 	await selectZip(fullArchive);
+	const stagedImport = page.waitForResponse(
+		(r) => new URL(r.url()).pathname === "/api" + zipDraft && r.request().method() === "POST",
+	);
 	await importZip();
+	assert.ok((await (await stagedImport).body()).length < fullFile.length);
 	await pointRow("3").waitFor();
 	await selectZip({ "4.in": strToU8("x") });
 	await importZip();
@@ -853,15 +861,23 @@ try {
 	});
 	await exit();
 	await page.waitForURL(base + "/studio");
-	const savedZipDraft = (await read(zipDraft)).d;
+	const savedZip = await read(zipDraft);
+	const savedZipDraft = savedZip.d;
 	assert.equal(savedZipDraft.zh.title, "保留题面和有效测试点");
 	assert.equal(repeatedUploads.length, 0);
-	const fileText = "A".repeat(fullFile.length);
 	assert.deepEqual(savedZipDraft.cases, {
-		"1": { source: "zip", in: fileText, out: fileText },
-		"2": { source: "zip", in: fileText, out: fileText },
-		"3": { source: "zip", in: fileText },
+		"1": { source: "zip", hasAnswer: true },
+		"2": { source: "zip", hasAnswer: true },
+		"3": { source: "zip" },
 	});
+	for (const part of Object.keys(fullArchive)) {
+		const [id, side] = part.split(".");
+		const response = await page.request.get(
+			base + "/api" + zipDraft + "/points/" + id + "/" + side + "?rev=" + savedZip.p.rev,
+		);
+		assert.equal(response.status(), 200);
+		assert.ok((await response.body()).equals(Buffer.from(fullFile)));
+	}
 	const bilingual = "/studio/" + (await createDraft());
 	await page.goto(base + bilingual + "#statement");
 	await field("zh_title").fill("中文草稿");

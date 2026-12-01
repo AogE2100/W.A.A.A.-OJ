@@ -240,8 +240,17 @@ if (process.argv.includes("--serve")) {
 		await player.getByText("输出 n 的平方。", { exact: true }).waitFor();
 		await player.getByRole("link", { name: "提交代码" }).click();
 		await player.locator("input[type=file]").setInputFiles("example/main.cpp");
+		const formUrl = player.url();
+		await player.getByText("自测", { exact: true }).click();
+		await player.getByLabel("标准输入").fill("7");
+		await player.getByRole("button", { name: "运行自测" }).click();
+		await player.getByText("49", { exact: true }).waitFor({ timeout: 120000 });
+		assert.equal(player.url(), formUrl);
+		await player.reload();
+		assert.equal(await player.getByText("49", { exact: true }).count(), 0);
+		await player.locator("input[type=file]").setInputFiles("example/main.cpp");
 		await player.getByRole("button", { name: "提交评测" }).click();
-		await player.waitForURL(/\/jobs\/\d+$/);
+		await player.waitForURL(/\/submit\/\d+$/);
 		await player.getByText("AC", { exact: true }).first().waitFor({ timeout: 120000 });
 		await player.goto(published);
 		await player.getByRole("link", { name: "提交代码" }).click();
@@ -262,7 +271,7 @@ if (process.argv.includes("--serve")) {
 			},
 		]);
 		await player.getByRole("button", { name: "提交评测" }).click();
-		await player.waitForURL(/\/jobs\/\d+$/);
+		await player.waitForURL(/\/submit\/\d+$/);
 		await player.getByText("AC", { exact: true }).first().waitFor({ timeout: 120000 });
 		await page.goto(studio);
 		await section("评测配置");
@@ -278,7 +287,7 @@ if (process.argv.includes("--serve")) {
 			{ name: "2.out", mimeType: "application/octet-stream", buffer: Buffer.from("0\n") },
 		]);
 		await player.getByRole("button", { name: "提交答案" }).click();
-		await player.waitForURL(/\/jobs\/\d+$/);
+		await player.waitForURL(/\/submit\/\d+$/);
 		await player.getByText("AC", { exact: true }).first().waitFor({ timeout: 120000 });
 		const unauthorized = await player.request.get(base + "/api" + new URL(studio).pathname);
 		assertStatus(unauthorized.status(), "denied", "选手读取工作台");

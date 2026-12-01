@@ -37,8 +37,11 @@ CREATE TABLE studio_stages(
 CREATE TABLE studio_commits(
 	problem INTEGER NOT NULL REFERENCES problems, owner INTEGER NOT NULL REFERENCES users, token TEXT NOT NULL,
 	base INTEGER NOT NULL, stage TEXT NOT NULL, action TEXT NOT NULL, destination TEXT NOT NULL, PRIMARY KEY(problem,owner,token));
+CREATE TABLE selftests(
+	token TEXT PRIMARY KEY, limits TEXT NOT NULL, payload TEXT NOT NULL,
+	result TEXT, expires INTEGER NOT NULL);
 CREATE TABLE jobs(
-	id INTEGER PRIMARY KEY, kind TEXT NOT NULL, problem INTEGER REFERENCES problems,
+	id INTEGER PRIMARY KEY, kind TEXT NOT NULL, submission_number INTEGER, problem INTEGER REFERENCES problems,
 	user INTEGER REFERENCES users, rev INTEGER NOT NULL, version INTEGER REFERENCES versions,
 	payload TEXT NOT NULL, state TEXT DEFAULT 'queued', result TEXT, verified TEXT,
 	created TEXT DEFAULT CURRENT_TIMESTAMP);

@@ -54,6 +54,24 @@ export const secret = tx(() => {
 		);
 	db.exec(readFileSync(new URL("contest-messages.sql", import.meta.url), "utf8"));
 	db.exec(readFileSync(new URL("problem-numbering.sql", import.meta.url), "utf8"));
+	// DB MIGRATION：自测仅在当前请求等待 worker 期间占用临时队列。
+	db.exec(`CREATE TABLE IF NOT EXISTS selftests(
+		token TEXT PRIMARY KEY, limits TEXT NOT NULL, payload TEXT NOT NULL,
+		result TEXT, expires INTEGER NOT NULL)`);
+	run("DELETE FROM selftests WHERE expires<=unixepoch()");
+	// DB MIGRATION：已公开的提交保留原编号，后续仅正式提交分配新编号。
+	if (!one("SELECT 1 FROM pragma_table_info('jobs') WHERE name='submission_number'")) {
+		db.exec("ALTER TABLE jobs ADD COLUMN submission_number INTEGER");
+		db.exec("UPDATE jobs SET submission_number=id WHERE kind='submit'");
+	}
+	db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS jobs_submission_number ON jobs(submission_number)
+		WHERE submission_number IS NOT NULL;
+		CREATE TRIGGER IF NOT EXISTS number_submission AFTER INSERT ON jobs WHEN NEW.kind='submit'
+		BEGIN
+			UPDATE jobs SET submission_number=(
+				SELECT coalesce(max(submission_number),0)+1 FROM jobs WHERE submission_number IS NOT NULL
+			) WHERE id=NEW.id;
+		END;`);
 
 	if (!one("SELECT 1 FROM settings"))
 		run("INSERT INTO settings VALUES(?)", randomBytes(48).toString("hex"));

@@ -162,6 +162,35 @@ bool process(Database& db, const fs::path& artifacts, const fs::path& vendor, in
 	tx.commit();
 	return true;
 }
+bool process_selftest(Database& db, const fs::path& work, const fs::path& vendor) {
+	std::string token, limits, payload;
+	{
+		Query next(db, "SELECT token,limits,payload FROM selftests WHERE result IS NULL "
+					   "AND expires>unixepoch() ORDER BY rowid LIMIT 1");
+		if (!next.step())
+			return false;
+		token = next.text(0);
+		limits = next.text(1);
+		payload = next.text(2);
+	}
+	Json result;
+	try {
+		fs::create_directory(work);
+		fs::permissions(work, fs::perms::owner_all);
+		Json verified;
+		result = evaluate_site_job("selftest", Json::parse(limits), Json::parse(payload), work, vendor, verified);
+	} catch (const std::exception& e) {
+		std::cerr << "selftest: " << e.what() << '\n';
+		result = {{"verdict", "JE"}, {"detail", "评测基础设施或题目配置异常"}};
+	}
+	fs::remove_all(work);
+	Query finish(db, "UPDATE selftests SET payload='{}',result=? WHERE token=?");
+	finish.bind(1, result.dump(-1, ' ', false, Json::error_handler_t::replace));
+	finish.bind(2, token);
+	finish.step();
+	return true;
+}
+
 void recover(Database& db) {
 	Transaction tx(db);
 	db.exec(R"(UPDATE jobs SET state='done',result='{"verdict":"JE","detail":"评测被中断"}'
@@ -216,6 +245,7 @@ void expire(Database& db, const fs::path& artifacts) {
 		}
 	}
 	db.exec("DELETE FROM studio_stages WHERE expires < unixepoch()");
+	db.exec("DELETE FROM selftests WHERE expires<=unixepoch()");
 	// Attachment uploads are immutable and may belong to an uncommitted studio stage.
 	db.exec(R"(WITH documents(data) AS (
 		SELECT draft FROM problems UNION ALL SELECT draft FROM studio_stages UNION ALL SELECT data FROM versions
@@ -267,6 +297,9 @@ int run_worker(const fs::path& home, const fs::path& vendor, bool once) {
 	int retention = days ? std::stoi(days) : 30;
 	if (retention < 0 || retention > 36500)
 		throw std::invalid_argument("invalid OJ_RETENTION_DAYS");
+	const auto scratch = artifacts / "selftest-work";
+	fs::remove_all(scratch); // Discard an interrupted request before reusing the workspace.
+	const auto tool_dir = fs::absolute(vendor);
 	recover(db);
 	auto next_purge = std::chrono::steady_clock::now();
 	do {
@@ -274,8 +307,9 @@ int run_worker(const fs::path& home, const fs::path& vendor, bool once) {
 			expire(db, artifacts);
 			next_purge = std::chrono::steady_clock::now() + std::chrono::minutes(1);
 		}
-		bool found = process(db, artifacts, fs::absolute(vendor), retention);
-		if (!found && !once)
+		const bool judged = process(db, artifacts, tool_dir, retention);
+		const bool tested = (!once || !judged) && process_selftest(db, scratch, tool_dir);
+		if (!judged && !tested && !once)
 			std::this_thread::sleep_for(std::chrono::milliseconds(400));
 	} while (!once);
 	close(lock);

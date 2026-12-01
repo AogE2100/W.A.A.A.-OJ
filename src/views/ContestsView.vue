@@ -253,7 +253,7 @@ const phaseName = { before: "报名中", live: "进行中", after: "已结束" }
 				</thead>
 				<tbody>
 					<tr v-for="j in detail.jobs" :key="j.id">
-						<td><a :href="'/jobs/' + j.id">#{{ j.id }}</a></td>
+						<td><a :href="'/submit/' + j.submissionNumber">#{{ j.submissionNumber }}</a></td>
 						<td>{{ elapsedTime(j.elapsedSeconds) }}</td>
 						<td>P{{ j.problem }}</td>
 						<td>{{ j.name }}</td>

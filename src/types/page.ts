@@ -1,5 +1,5 @@
 import type { PublicSample } from "../../shared/sample.ts";
-import type { Draft, SubmissionLanguage } from "../../shared/problem.ts";
+import type { Draft, StudioDraft, SubmissionLanguage } from "../../shared/problem.ts";
 
 export type User = { id: number; name: string; admin: number; author: number; external: number };
 type Problem = {
@@ -15,6 +15,7 @@ type Team = { id: number; name: string };
 type TeamInfo = Team & { captain: number; joined: number; rating: number; members: Team[] };
 type Event = { id: number; name: string; start: number; end: number };
 type Job = {
+	submissionNumber: number | null;
 	revision?: number;
 	number?: number | null;
 	contest?: number;
@@ -128,6 +129,7 @@ export type Pages = {
 			cells: Record<number, { wrong: number; minute: number | null; pending: number }>;
 		}[];
 		jobs: {
+			submissionNumber: number;
 			id: number;
 			elapsedSeconds: number | null;
 			problem: number;
@@ -219,8 +221,9 @@ export type Pages = {
 	studio: {
 		canEdit: boolean;
 		p: Problem & { rev: number; revision: number };
-		d: Draft;
+		d: StudioDraft;
 		submissions: {
+			submissionNumber: number;
 			id: number;
 			state: string;
 			verdict: string | null;
@@ -255,6 +258,7 @@ export type Pages = {
 			accepted: number;
 		};
 		recent?: (Pick<Job, "id" | "state"> & {
+			submissionNumber: number;
 			created: string | null;
 			verdict: string | null;
 			score: number | null;
@@ -270,6 +274,7 @@ export type Pages = {
 	};
 	history: {
 		jobs: (Pick<Job, "id" | "problem" | "state"> & {
+			submissionNumber: number;
 			version: number | null;
 			contest?: number;
 			created: string | null;

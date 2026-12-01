@@ -2,9 +2,10 @@
 import AppSelect from "../components/AppSelect.vue";
 import { navigate } from "../router.ts";
 import type { Pages } from "../types/page.ts";
-import { computed, inject, ref, type ComputedRef } from "vue";
+import { computed, inject, onBeforeUnmount, ref, type ComputedRef } from "vue";
 import { problemLanguages, submissionLanguages } from "../../shared/problem.ts";
 import SourceFiles from "../components/SourceFiles.vue";
+import { loginRequiredPath } from "../../shared/account.ts";
 import Form from "../components/ActionForm.vue";
 const props = defineProps<Pages["submit"]>();
 const contestQuery = computed(() => (props.p.contest ? "?contest=" + props.p.contest : ""));
@@ -17,6 +18,33 @@ const languageOptions = computed(() =>
 );
 const csrf = inject<ComputedRef<string | undefined>>("csrf");
 const method = ref<"editor" | "files">("editor");
+const testing = ref(false);
+const selftest = ref<Pages["job"]["r"]>();
+const selftestError = ref("");
+let active: AbortController | undefined;
+onBeforeUnmount(() => active?.abort());
+async function runSelftest(event: MouseEvent) {
+	const form = (event.currentTarget as HTMLButtonElement).form;
+	if (!form || !form.reportValidity() || testing.value) return;
+	const body = new FormData(form);
+	body.set("operation", "selftest");
+	selftest.value = undefined;
+	selftestError.value = "";
+	testing.value = true;
+	active = new AbortController();
+	try {
+		const response = await fetch(form.action, { method: "POST", body, signal: active.signal });
+		if (response.status === 401) return await navigate(loginRequiredPath);
+		if (!response.ok) throw new Error(await response.text());
+		const result = await response.json();
+		if (result.error) throw new Error(result.error);
+		selftest.value = result;
+	} catch (e) {
+		if (!active.signal.aborted) selftestError.value = e instanceof Error ? e.message : String(e);
+	} finally {
+		testing.value = false;
+	}
+}
 async function submitAnswers(event: SubmitEvent) {
 	const form = event.currentTarget as HTMLFormElement;
 	loading.value = true;
@@ -31,7 +59,7 @@ async function submitAnswers(event: SubmitEvent) {
 			},
 		);
 		if (!response.ok) throw new Error(await response.text());
-		await navigate("/jobs/" + (await response.json()).job);
+		await navigate("/submit/" + (await response.json()).submissionNumber);
 	} catch (e) {
 		fileError.value = e instanceof Error ? e.message : String(e);
 	} finally {
@@ -120,7 +148,23 @@ async function loadSource(event: Event) {
 			<details>
 				<summary>自测</summary>
 				<label>标准输入<textarea name="input" rows="3"></textarea></label>
-				<button :disabled="loading || !!fileError" name="operation" value="selftest">运行自测</button>
+				<button type="button" :disabled="loading || !!fileError || testing" @click="runSelftest">
+					{{ testing ? "自测中…" : "运行自测" }}
+				</button>
+				<p v-if="selftestError" role="alert">{{ selftestError }}</p>
+				<div v-if="selftest" aria-live="polite">
+					<p v-if="selftest.verdict !== 'OK'">{{ selftest.verdict }}</p>
+					<pre v-if="selftest.detail">{{ selftest.detail }}</pre>
+					<template v-if="selftest.output !== undefined">
+						<h3>程序输出</h3>
+						<pre>{{ selftest.output || "（无输出）" }}</pre>
+						<p v-if="selftest.truncated">仅显示前 64 KiB 输出。</p>
+					</template>
+					<p v-if="selftest.run">
+						CPU {{ Math.round(selftest.run.cpuSeconds * 1000) }} ms · 内存
+						{{ selftest.run.memoryKiB }} KiB
+					</p>
+				</div>
 			</details>
 		</Form>
 	</section>

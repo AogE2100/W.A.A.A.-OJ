@@ -1,5 +1,6 @@
 import { personalRating, settleRatings } from "./rating.ts";
 import { open } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { pipeline } from "node:stream/promises";
 import express, { type Request, type Response, type NextFunction } from "express";
 import multer from "multer";
@@ -39,7 +40,7 @@ import {
 import { archive, bounded, decode, edit, key, namedSources, pointNumber, zipSizeLimit } from "./data.ts";
 
 import { loginRequiredPath } from "../shared/account.ts";
-import { stagedDraft, stageEdit, commitDraft } from "./studio.ts";
+import { stagedDraft, stageEdit, commitDraft, studioDraft } from "./studio.ts";
 import { receiveAnswers } from "./answers.ts";
 
 export const app = express();
@@ -135,12 +136,14 @@ routes.use((req, res, next) => {
 		/^\/p\/\d+(?:\/submit|\/attachments\/\d+\/[a-f0-9]+|\/inputs\/\d+\/[^/]+|\/answers\/\d+)?$/.test(path)
 	)
 		return next();
-	const job = /^\/jobs\/(\d+)(?:\/output)?$/.exec(path);
+	const submission = /^\/submit\/(\d+)$/.exec(path);
+	const job = /^\/jobs\/(\d+)(?:\/(?:state|events))?$/.exec(path);
+	const jobId = submission ? submissionJobId(submission[1]) : job?.[1];
 	if (
-		job &&
+		jobId &&
 		one(
-			`SELECT 1 FROM jobs j JOIN problems p ON p.id=j.problem LEFT JOIN contest_jobs cj ON cj.job=j.id LEFT JOIN contest_entries e ON e.id=cj.entry LEFT JOIN contest_settings s ON s.contest=e.contest WHERE j.id=? AND j.kind IN ('submit','selftest') AND (s.external_open=1 OR (cj.job IS NULL AND p.external_open=1))`,
-			job[1],
+			`SELECT 1 FROM jobs j JOIN problems p ON p.id=j.problem LEFT JOIN contest_jobs cj ON cj.job=j.id LEFT JOIN contest_entries e ON e.id=cj.entry LEFT JOIN contest_settings s ON s.contest=e.contest WHERE j.id=? AND j.kind='submit' AND (s.external_open=1 OR (cj.job IS NULL AND p.external_open=1))`,
+			jobId,
 		)
 	)
 		return next();
@@ -321,9 +324,15 @@ routes.get("/options", (_req, res) => {
 });
 routes.get("/help", (_req, res) => page(res, "help", {}));
 routes.use(contests, teamsLists);
+function submissionJobId(number: string) {
+	return one("SELECT id FROM jobs WHERE submission_number=?", number)?.id;
+}
+function submissionNumber(job: number | bigint) {
+	return Number(one("SELECT submission_number FROM jobs WHERE id=?", job)!.submission_number);
+}
 function submissionHistory(uid: number, limit = -1) {
 	return all(
-		`SELECT j.id, p.number AS problem, j.version, j.state, e.contest, strftime('%Y-%m-%dT%H:%M:%SZ', j.created) AS created,
+		`SELECT j.id, j.submission_number AS submissionNumber, p.number AS problem, j.version, j.state, e.contest, strftime('%Y-%m-%dT%H:%M:%SZ', j.created) AS created,
 				json_extract(j.result, '$.verdict') AS verdict, json_extract(j.result, '$.failedCase') AS failedCase, json_extract(j.result, '$.scoring.score') AS score,
 				coalesce(nullif(json_extract(v.data, '$.' || json_extract(v.data, '$.default') || '.title'), ''),
 					nullif(json_extract(v.data, '$.zh.title'), ''), nullif(json_extract(v.data, '$.en.title'), '')) AS title
@@ -583,9 +592,9 @@ routes.get("/studio/:pid", (req, res) => {
 			published: p.published,
 			revision: one("SELECT count(*) AS n FROM jobs WHERE problem=? AND kind='verify'", p.id)!.n,
 		},
-		d: draftOf(p.draft),
+		d: studioDraft(draftOf(p.draft)),
 		submissions: all(
-			"SELECT id,state,json_extract(result,'$.verdict') AS verdict, json_extract(result,'$.failedCase') AS failedCase, json_extract(result,'$.scoring.score') AS score, version IS NOT NULL AS material FROM jobs WHERE kind='submit' AND problem=? ORDER BY id DESC LIMIT 30",
+			"SELECT id,submission_number AS submissionNumber,state,json_extract(result,'$.verdict') AS verdict, json_extract(result,'$.failedCase') AS failedCase, json_extract(result,'$.scoring.score') AS score, version IS NOT NULL AS material FROM jobs WHERE kind='submit' AND problem=? ORDER BY id DESC LIMIT 30",
 			p.id,
 		),
 		trialReports: all(
@@ -905,7 +914,7 @@ routes.get(["/p/:pid", "/p/:pid/submit"], (req, res) => {
 			? []
 			: res.locals.g.user
 				? all(
-						`SELECT id, state, strftime('%Y-%m-%dT%H:%M:%SZ', created) AS created, json_extract(result,'$.verdict') AS verdict, json_extract(result,'$.failedCase') AS failedCase, json_extract(result,'$.scoring.score') AS score FROM jobs
+						`SELECT id, submission_number AS submissionNumber, state, strftime('%Y-%m-%dT%H:%M:%SZ', created) AS created, json_extract(result,'$.verdict') AS verdict, json_extract(result,'$.failedCase') AS failedCase, json_extract(result,'$.scoring.score') AS score FROM jobs
 			WHERE user=? AND problem=? AND kind='submit' ORDER BY id DESC LIMIT 5`,
 						res.locals.g.user.id,
 						p.id,
@@ -986,15 +995,15 @@ routes.post("/p/:pid/answers/:version", async (req, res) => {
 			return job;
 		});
 		linked.length = 0;
-		res.status(201).json({ job: Number(id) });
+		res.status(201).json({ job: Number(id), submissionNumber: submissionNumber(id) });
 	} finally {
 		for (const f of linked) unlinkSync(f);
 		rmSync(temp, { recursive: true, force: true });
 	}
 });
-routes.post("/p/:pid", (req, res) => {
+routes.post("/p/:pid", async (req, res) => {
 	const uid = logged(res);
-	const id = tx(() => {
+	const queued = tx(() => {
 		const p = problem(publicProblemId(req.params.pid), res);
 		const contest = contestAccess(req.query.contest, Number(p.id), res, true);
 		if (contest) p.published = contest.version;
@@ -1026,10 +1035,18 @@ routes.post("/p/:pid", (req, res) => {
 			if (!source.trim()) reject("源码为空");
 			payload = { language, source };
 		}
-		if (selftest) Object.assign(payload, { input: bounded(req.body.input ?? "") });
+		if (selftest) {
+			const token = randomBytes(24).toString("hex");
+			run(
+				"INSERT INTO selftests(token,limits,payload,expires) VALUES(?,?,?,unixepoch()+300)",
+				token,
+				JSON.stringify({ time: draft.time, memory: draft.memory }),
+				JSON.stringify({ ...payload, input: bounded(req.body.input ?? "") }),
+			);
+			return { token };
+		}
 		const job = run(
-			"INSERT INTO jobs(kind,problem,user,rev,version,payload) VALUES(?,?,?,?,?,?)",
-			selftest ? "selftest" : "submit",
+			"INSERT INTO jobs(kind,problem,user,rev,version,payload) VALUES('submit',?,?,?,?,?)",
 			p.id,
 			uid,
 			v.rev,
@@ -1037,13 +1054,48 @@ routes.post("/p/:pid", (req, res) => {
 			JSON.stringify(payload),
 		).lastInsertRowid;
 		if (contest) run("INSERT INTO contest_jobs VALUES(?,?)", job, contest.entry);
-		return job;
+		return { destination: "/submit/" + submissionNumber(job) };
 	});
-	res.redirect(303, "/jobs/" + id);
+	const token = queued.token;
+	if (token === undefined) return res.redirect(303, queued.destination);
+	try {
+		res.type("json");
+		// Whitespace keeps reverse proxies connected while the worker is busy.
+		let heartbeat = Date.now() + 10000;
+		while (!res.destroyed) {
+			const row = one(
+				"SELECT result,expires<=unixepoch() AS expired FROM selftests WHERE token=?",
+				token,
+			);
+			if (row?.result) {
+				const { verdict, output, detail, truncated, run } = JSON.parse(String(row.result));
+				return res.end(
+					JSON.stringify({
+						verdict,
+						output,
+						detail,
+						truncated,
+						run: process.env.OJ_SELFTEST_METRICS === "1" ? run : undefined,
+					}),
+				);
+			}
+			if (!row || row.expired) return res.end(JSON.stringify({ error: "自测等待超时，请重试" }));
+			if (Date.now() >= heartbeat) {
+				res.write(" ");
+				heartbeat = Date.now() + 10000;
+			}
+			await delay(350);
+		}
+	} finally {
+		run("DELETE FROM selftests WHERE token=?", token);
+	}
 });
-routes.post("/jobs/:jid/rejudge", (req, res) => {
-	const id = Number(req.params.jid);
+routes.post(["/submit/:submission/rejudge", "/jobs/:jid/rejudge"], (req, res) => {
 	const pid = tx(() => {
+		const id = req.params.submission
+			? submissionJobId(String(req.params.submission))
+			: Number(req.params.jid);
+		if (id === undefined) reject("无此提交", 404);
 		const job =
 			one("SELECT problem,state,version,payload FROM jobs WHERE id=? AND kind='submit'", id) ??
 			reject("无此提交", 404);
@@ -1121,24 +1173,31 @@ function reportedCases(raw: { cases?: unknown; showCases?: unknown }, metrics: b
 	}
 	return cases.length ? cases : undefined;
 }
-routes.get("/jobs/:jid", (req, res) => {
+routes.get(["/submit/:submission", "/jobs/:jid"], (req, res) => {
 	const uid = logged(res);
+	const id = req.params.submission
+		? submissionJobId(String(req.params.submission))
+		: Number(req.params.jid);
+	if (id === undefined) reject("无此提交", 404);
 	const j =
 		one(
-			"SELECT id,user,problem,kind,state,rev,version,result FROM jobs WHERE id=?",
-			Number(req.params.jid),
+			"SELECT id,submission_number AS submissionNumber,user,problem,kind,state,rev,version,result FROM jobs WHERE id=?",
+			id,
 		) ?? reject("无此记录", 404);
+	if (j.kind === "selftest") reject("无此记录", 404);
+	const isReport = j.kind === "verify" || j.kind === "trial";
 	const participation = one(
 		"SELECT e.contest, EXISTS(SELECT 1 FROM contest_roster r WHERE r.entry=e.id AND r.user=?) AS member FROM contest_jobs cj JOIN contest_entries e ON e.id=cj.entry WHERE cj.job=?",
 		uid,
 		j.id,
 	);
-	if (j.kind === "verify" || j.kind === "trial") problem(Number(j.problem), res, true);
+	if (isReport) problem(Number(j.problem), res, true);
 	else if (
 		j.user !== uid &&
 		!(j.kind === "submit" && participation && (participation.member || res.locals.g.user.admin))
 	)
 		reject("只能查看自己的提交", 403);
+	if (req.params.jid && !isReport) return res.redirect(302, req.baseUrl + "/submit/" + j.submissionNumber);
 	const { result, ...job } = j;
 	if (j.kind === "verify")
 		job.revision = one(
@@ -1156,10 +1215,7 @@ routes.get("/jobs/:jid", (req, res) => {
 	const inRunningContest = typeof contestEnd === "number" && Date.now() / 1000 < Number(contestEnd);
 	// Pending submissions can still show how many test points the bound version has.
 	const pendingCases =
-		!inRunningContest &&
-		j.state !== "done" &&
-		j.version &&
-		["submit", "selftest"].includes(String(j.kind))
+		!inRunningContest && j.state !== "done" && j.version && j.kind === "submit"
 			? (() => {
 					const version = one("SELECT data FROM versions WHERE id=?", j.version);
 					if (!version) return undefined;
@@ -1172,33 +1228,24 @@ routes.get("/jobs/:jid", (req, res) => {
 				})()
 			: undefined;
 	const metricsVisible = !participation || raw.showPerformance === true;
-	const cases =
-		inRunningContest || ["verify", "trial"].includes(String(j.kind))
-			? undefined
-			: reportedCases(raw, metricsVisible);
-	const r =
-		j.kind === "verify" || j.kind === "trial"
-			? raw
-			: {
-					...(j.kind === "submit" &&
-						metricsVisible && {
-							run: performanceSummary(raw.cases),
-						}),
-					...(cases && {
-						cases,
-						caseMetrics: metricsVisible,
-						...(raw.scoring?.groups && { groups: raw.scoring.groups }),
+	const cases = inRunningContest || isReport ? undefined : reportedCases(raw, metricsVisible);
+	const r = isReport
+		? raw
+		: {
+				...(j.kind === "submit" &&
+					(!participation || raw.showPerformance === true) && {
+						run: performanceSummary(raw.cases),
 					}),
-					verdict: raw.verdict,
-					failedCase: raw.failedCase,
-					detail: raw.detail,
-					scoring: raw.scoring && { score: raw.scoring.score, maximum: raw.scoring.maximum },
-					...(j.kind === "selftest" && {
-						output: raw.output,
-						truncated: raw.truncated,
-						run: process.env.OJ_SELFTEST_METRICS === "1" ? raw.run : undefined,
-					}),
-				};
+				...(cases && {
+					cases,
+					caseMetrics: metricsVisible,
+					...(raw.scoring?.groups && { groups: raw.scoring.groups }),
+				}),
+				verdict: raw.verdict,
+				failedCase: raw.failedCase,
+				detail: raw.detail,
+				scoring: raw.scoring && { score: raw.scoring.score, maximum: raw.scoring.maximum },
+			};
 	const owner = one("SELECT owner,number FROM problems WHERE id=?", j.problem);
 	const maintain =
 		!externalViewer(res) &&
@@ -1206,7 +1253,7 @@ routes.get("/jobs/:jid", (req, res) => {
 	page(res, "job", {
 		j: {
 			...job,
-			problem: ["verify", "trial"].includes(String(j.kind)) ? j.problem : owner?.number,
+			problem: isReport ? j.problem : owner?.number,
 			number: owner?.number,
 			contest: participation?.contest,
 			judgement: judgement?.id,
@@ -1357,16 +1404,6 @@ routes.get("/jobs/:jid/events", (req, res) => {
 		res.end();
 	}, STREAM_LIFETIME);
 	(lifetime as { unref?: () => void }).unref?.();
-});
-routes.get("/jobs/:jid/output", (req, res) => {
-	const uid = logged(res);
-	const j = one(
-		"SELECT j.user,j.result,m.directory FROM jobs j JOIN judgements h ON h.submission_id=j.id AND h.current=1 LEFT JOIN judge_materials m ON m.judgement=h.id WHERE j.id=? AND j.kind='selftest' AND j.state='done'",
-		Number(req.params.jid),
-	);
-	if (!j || j.user !== uid) reject("无此自测输出", 404);
-	if (!j.directory || !JSON.parse(String(j.result)).outputFile) reject("无可用输出", 410);
-	res.download(path.join(home, "artifacts", String(j.directory), "run", "stdout"), "stdout.txt");
 });
 routes.get("/jobs/:jid/markup/:point/:group", async (req, res) => {
 	const j =

@@ -745,13 +745,13 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 				<details v-if="submissions.length">
 					<summary>最近提交与重评</summary>
 					<div v-for="job in submissions" :key="job.id">
-						提交 #{{ job.id }} ·
+						提交 #{{ job.submissionNumber }} ·
 						<span class="status" :class="verdictClass(job.verdict, job.score)">{{
 							verdictLabel(job.verdict, job.failedCase) ?? job.state
 						}}</span>
 						<Form
 							v-if="canEdit && job.state === 'done' && job.material"
-							:target="'/jobs/' + job.id + '/rejudge'"
+							:target="'/submit/' + job.submissionNumber + '/rejudge'"
 							><button>重新评测</button></Form
 						>
 					</div>

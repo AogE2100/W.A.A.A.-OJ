@@ -136,7 +136,7 @@ try {
 				code: i ? square : '#include <unistd.h>\nint main(){write(1,"0",1); sleep(1);}',
 			})
 		).slice(1);
-		const id = Number(job.split("/")[1]);
+		const id: number = (await members[i].get(job)).j.id;
 		run("UPDATE jobs SET created=datetime(?,'unixepoch') WHERE id=?", startAt + 60 * minute, id);
 		assert.equal((await members[i].get(job)).j.state, "queued");
 		if (i === 0) {
