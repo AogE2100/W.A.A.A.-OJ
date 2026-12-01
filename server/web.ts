@@ -425,7 +425,7 @@ routes.get("/problems", (req, res) => {
 		FROM jobs WHERE user=? AND kind='submit' GROUP BY problem
 	)
 	SELECT p.number AS id, json_extract(v.data,'$.zh.title') AS zh, json_extract(v.data,'$.en.title') AS en,
-		json_extract(v.data,'$.default') AS defaultLang, p.tags,
+		json_extract(v.data,'$.default') AS defaultLang, p.tags, p.difficulty,
 		s.total, s.accepted, mine.solved,
 		CASE WHEN mine.solved THEN 'AC'
 			WHEN latest.state='queued' THEN 'Queued'
@@ -460,6 +460,7 @@ routes.get("/problems", (req, res) => {
 		items.push({
 			id,
 			title,
+			difficulty: row.difficulty,
 			tags: labels,
 			solved: Boolean(row.solved),
 			personalStatus: row.personal_status,
@@ -906,8 +907,8 @@ routes.get(["/p/:pid", "/p/:pid/submit"], (req, res) => {
 			? undefined
 			: {
 					provider: one("SELECT name FROM users WHERE id=?", p.owner)?.name ?? null,
+					difficulty: p.difficulty,
 					...(res.locals.g.user?.admin && {
-						difficulty: p.difficulty,
 						externalOpen: !!p.external_open,
 						accessLocked: problemAccessLocked(Number(p.id)),
 					}),

@@ -58,9 +58,9 @@ watch(theme, (value) => {
 		// The selected theme still applies on this page.
 	}
 });
-const showTags = ref(true);
+const showTags = ref(false);
 try {
-	showTags.value = localStorage.getItem("oj.showTags") !== "false";
+	showTags.value = localStorage.getItem("oj.showTags") === "true";
 } catch {
 	// Storage may be disabled by the browser.
 }

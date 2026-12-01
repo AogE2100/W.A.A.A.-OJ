@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ProblemNumber from "../components/ProblemNumber.vue";
 import { difficulties } from "../../shared/problem.ts";
 import AppSelect from "../components/AppSelect.vue";
 import { loginRequiredPath } from "../../shared/account.ts";
@@ -24,6 +25,7 @@ const labels = computed(() => statementLabels(props.lang));
 			<a v-if="p.contest" :href="'/contests/' + p.contest">比赛</a
 			><a v-else :href="preview ? '/studio' : '/problems'">{{ preview ? "出题" : "题库" }}</a> /
 			<template v-if="preview">{{ p.number ? "P" + p.number + " · " : "" }}草稿预览</template>
+			<ProblemNumber v-else-if="info" :number="p.id" :difficulty="info.difficulty" />
 			<template v-else>P{{ p.id }}</template>
 		</p>
 		<div class="switches">
@@ -100,7 +102,7 @@ const labels = computed(() => statementLabels(props.lang));
 				<h2>题目信息</h2>
 				<dl class="problem-facts">
 					<dt>题目编号</dt>
-					<dd>P{{ p.id }}</dd>
+					<dd><ProblemNumber :number="p.id" :difficulty="info.difficulty" /></dd>
 					<template v-if="info.provider"
 						><dt>提供者</dt>
 						<dd>{{ info.provider }}</dd></template

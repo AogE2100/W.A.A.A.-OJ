@@ -153,7 +153,7 @@ export type Pages = {
 		canEdit: boolean;
 		canChangeVisibility: boolean;
 		problemChoices: ProblemChoice[];
-		problems: { id: number; title: string; solved: number }[];
+		problems: { id: number; title: string; difficulty: string | null; solved: number }[];
 	};
 	profile: {
 		rating: number;
@@ -183,6 +183,7 @@ export type Pages = {
 		items: {
 			id: number;
 			title: string;
+			difficulty: string | null;
 			tags: string[];
 			solved: boolean;
 			personalStatus: string | null;
@@ -236,7 +237,7 @@ export type Pages = {
 		t: Record<string, string>;
 		preview?: boolean;
 		info?: {
-			difficulty?: string | null;
+			difficulty: string | null;
 			externalOpen?: boolean;
 			accessLocked?: boolean;
 			provider: string | null;
