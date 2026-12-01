@@ -73,7 +73,8 @@ function onVisible() {
 	}
 }
 onMounted(() => {
-	if (props.j.state === "done") return;
+	// Only the pending grid refreshes itself; verify/trial and hidden cases keep their page.
+	if (props.j.state === "done" || !props.j.caseCount) return;
 	startPush();
 	document.addEventListener("visibilitychange", onVisible);
 });
