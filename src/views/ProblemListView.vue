@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DifficultyBadge from "../components/DifficultyBadge.vue";
 import { computed } from "vue";
 import AppSelect from "../components/AppSelect.vue";
 import { verdictClass, verdictLabel } from "../verdict.ts";
@@ -67,18 +68,20 @@ function link(changes: Record<string, string>) {
 			<h2>题目列表</h2>
 			<label><input type="checkbox" v-model="showTags" /> 显示标签</label>
 		</div>
-		<table>
+		<table class="problem-table">
 			<thead>
 				<tr>
+					<th class="difficulty-column">难度</th>
 					<th>题号</th>
-					<th>题目名称</th>
+					<th class="title-column">题目名称</th>
 					<th v-if="logged">我的状态</th>
 					<th title="AC 次数 / 已完成的有效提交数，排除系统错误与出题试评">通过率</th>
 				</tr>
 			</thead>
 			<tbody>
 				<tr v-for="item in items" :key="item.id">
-					<td class="mono">P{{ item.id }}</td>
+					<td class="difficulty-column"><DifficultyBadge :difficulty="item.difficulty" /></td>
+					<td class="problem-id mono">P{{ item.id }}</td>
 					<td>
 						<a class="problem-link row-link" :href="'/p/' + item.id">{{ item.title }}</a>
 						<div v-if="showTags && item.tags.length" class="row-tags">
@@ -142,6 +145,9 @@ function link(changes: Record<string, string>) {
 	</section>
 </template>
 <style scoped>
+.problem-id {
+	white-space: nowrap;
+}
 .finder-actions,
 .table-caption,
 .pager {
@@ -220,11 +226,7 @@ function link(changes: Record<string, string>) {
 .library-table tbody tr:last-child td {
 	border-bottom: 1px solid transparent;
 }
-.library-table td:first-child,
-.library-table th:first-child {
-	padding-left: var(--table-inset);
-}
-.library-table th:nth-child(2) {
+.library-table th.title-column {
 	width: 55%;
 }
 .row-tags {
@@ -310,7 +312,7 @@ function link(changes: Record<string, string>) {
 		padding: 8px;
 		font-size: 13px;
 	}
-	.library-table th:nth-child(2) {
+	.library-table th.title-column {
 		width: auto;
 	}
 	.library-table th {

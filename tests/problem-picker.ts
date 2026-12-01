@@ -43,14 +43,26 @@ try {
 	await page.waitForURL((url) => !url.pathname.startsWith("/account/login"));
 
 	await page.goto("/p/1001");
-	for (const scope of ["对外开放", "仅内部成员"]) {
-		const access = page.getByRole("combobox", { name: "题目开放范围" });
+	const difficulty = page.getByRole("combobox", { name: "难度" });
+	const access = page.getByRole("combobox", { name: "开放范围" });
+	const tags = page.getByRole("textbox", { name: "标签" });
+	for (const [scope, level, labels] of [
+		["对外开放", "简单", "模拟, 数学，模拟"],
+		["仅内部成员", "未分级", ""],
+	]) {
+		await difficulty.click();
+		await page.getByRole("option", { name: level }).click();
+		await tags.fill(labels);
 		await access.click();
 		await page.getByRole("option", { name: scope }).click();
-		await page.getByRole("button", { name: "保存范围" }).click();
-		await page.getByRole("alert").filter({ hasText: "题目开放范围已保存" }).waitFor();
+		await page.getByRole("button", { name: "保存设置" }).click();
+		await page.getByRole("alert").filter({ hasText: "题目设置已保存" }).waitFor();
 		await page.reload();
 		assert.equal((await access.innerText()).trim(), scope);
+		assert.equal((await difficulty.innerText()).trim(), level);
+		assert.equal(await tags.inputValue(), labels ? "模拟，数学" : "");
+		const filtered = await page.request.get("/api/problems", { params: { tag: "数学" } });
+		assert.equal((await filtered.json()).data.total, labels ? 1 : 0);
 	}
 
 	for (const kind of ["比赛", "题单"]) {
@@ -110,6 +122,20 @@ try {
 		maxRedirects: 0,
 	});
 	assert.equal(created.status(), 303);
+	await page.goto("/p/1000");
+	await difficulty.click();
+	await page.getByRole("option", { name: "中等" }).click();
+	await tags.fill("几何");
+	await page.getByRole("button", { name: "保存设置" }).click();
+	await page.getByRole("alert").filter({ hasText: "题目设置已保存" }).waitFor();
+	const invalid = await page.request.post("/api/p/1000/access", {
+		form: { token, externalOpen: "1", difficulty: "挑战", tags: "模拟" },
+	});
+	assert.equal(invalid.status(), 409);
+	const settings = (await (await page.request.get("/api/p/1000")).json()).data.info;
+	assert.equal(settings.difficulty, "中等");
+	assert.deepEqual(settings.tags, ["几何"]);
+	assert.equal(settings.externalOpen, false);
 	run("UPDATE problems SET external_open=1 WHERE number=1000");
 	const guest = await browser.newPage({ baseURL });
 	await guest.goto("/contests");
@@ -144,6 +170,7 @@ try {
 	assert.equal(denied.status(), 403);
 	await guest.close();
 
+	await page.goto("/lists/1");
 	const editList = page.getByText("编辑题单", { exact: true });
 	await editList.click();
 	const selected = page.locator("ol").getByRole("listitem");

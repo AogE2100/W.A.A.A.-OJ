@@ -402,6 +402,12 @@ td:first-child,
 th:first-child {
 	padding-left: 24px;
 }
+.problem-table .difficulty-column:first-child {
+	width: 4rem;
+	padding-inline: 6px;
+	text-align: center;
+	white-space: nowrap;
+}
 tbody tr:last-child td {
 	border-bottom: 0;
 }

@@ -26,6 +26,7 @@ END;
 CREATE TABLE problems(
 	number INTEGER, deleted INTEGER NOT NULL DEFAULT 0,
 	id INTEGER PRIMARY KEY, owner INTEGER REFERENCES users, rev INTEGER NOT NULL,
+	difficulty TEXT, tags TEXT NOT NULL DEFAULT '',
 	draft TEXT NOT NULL, published INTEGER REFERENCES versions, modified_at INTEGER NOT NULL DEFAULT (unixepoch()),
 	external_open INTEGER NOT NULL DEFAULT 0 CHECK(external_open IN (0,1)));
 CREATE TABLE versions(

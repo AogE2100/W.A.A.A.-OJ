@@ -142,7 +142,6 @@ try {
 		zh_body: "给定整数 n，输出 n 的平方。",
 		zh_input: "0 ≤ n ≤ 100000",
 		en_title: "Integer square",
-		tags: "基础",
 		time: "2",
 		memory: "128",
 	};
@@ -614,7 +613,7 @@ int main(int c,char**v){registerTestlibCmd(c,v);long long x=ouf.readLong();if(x=
 	const v4 = String((await player.view("/p/1000", "problem")).p.published);
 	const submitPage = await player.view("/p/1000/submit", "submit");
 	assert.deepEqual(submitPage.answerCases, ["1", "2"]);
-	await admin.post("/p/1000/access", { externalOpen: "1" });
+	await admin.post("/p/1000/access", { externalOpen: "1", tags: "基础" });
 	const publicInput = await fetch(base + "/api/p/1000/inputs/" + v4 + "/1");
 	assert.equal(await publicInput.text(), example("positive.in"));
 	await player.post("/p/1000", { version: v4, code: "ignored" }, 400);

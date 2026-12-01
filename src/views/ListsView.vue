@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DifficultyBadge from "../components/DifficultyBadge.vue";
 import AppSelect from "../components/AppSelect.vue";
 import { ref } from "vue";
 import ProblemPicker from "../components/ProblemPicker.vue";
@@ -67,9 +68,10 @@ function confirmDelete(event: Event) {
 			{{ detail.problems.length }} 题 · 已通过 {{ detail.problems.filter((p) => p.solved).length }} 题
 		</p>
 		<div class="sheet table-scroll">
-			<table>
+			<table class="problem-table">
 				<thead>
 					<tr>
+						<th class="difficulty-column">难度</th>
 						<th>题号</th>
 						<th>题目名称</th>
 						<th>我的进度</th>
@@ -77,7 +79,8 @@ function confirmDelete(event: Event) {
 				</thead>
 				<tbody>
 					<tr v-for="p in detail.problems" :key="p.id">
-						<td>P{{ p.id }}</td>
+						<td class="difficulty-column"><DifficultyBadge :difficulty="p.difficulty" /></td>
+						<td class="problem-id">P{{ p.id }}</td>
 						<td><a class="row-link" :href="'/p/' + p.id">{{ p.title }}</a></td>
 						<td><span v-if="p.solved" class="status good">AC</span><span v-else>—</span></td>
 					</tr>
@@ -120,3 +123,9 @@ function confirmDelete(event: Event) {
 		</details>
 	</template>
 </template>
+
+<style scoped>
+.problem-id {
+	white-space: nowrap;
+}
+</style>
