@@ -85,18 +85,18 @@ class JudgeTests(unittest.TestCase):
 				for k in ["1", "2"]},
 			"policy": self.write("policy.yaml",
 				"evaluation:\n    stop: never\n    groups:\n        small: [1]\n        large: [2]\n"
-				"feedback:\n    showCases: false")
+				"feedback:\n    showDetails: none")
 		}
 		report = self.execute(request)
 		self.assertEqual(report["verdict"], "AC", report)
-		self.assertFalse(report["showCases"])
+		self.assertEqual(report["showDetails"], "none")
 		self.assertEqual([(p["id"], p["group"]) for p in report["cases"]],
 			[("1", "small"), ("2", "large")])
 		(self.work / "results").rename(self.work / "hidden")
 		request["policy"] = self.write("policy.yaml",
 			"evaluation:\n    stop: never\n    groups:\n        small: [1]\n        large: [2]\n")
 		report = self.execute(request)
-		self.assertTrue(report["showCases"])
+		self.assertEqual(report["showDetails"], "all")
 		self.assertEqual([p["group"] for p in report["cases"]], ["small", "large"])
 
 	def test_timeout_feedback_uses_case_id(self):
@@ -107,17 +107,18 @@ class JudgeTests(unittest.TestCase):
 			"cases": {key: {"input": self.write(key + ".in", key), "answer": self.write(key + ".ans", "ok")}
 				for key in ["2", "7", "8"]},
 		}
-		for enabled in [False, True]:
-			with self.subTest(enabled=enabled):
+		for details in ["none", "first-failure", "all"]:
+			with self.subTest(details=details):
 				request["policy"] = self.write("policy.yaml",
-					"evaluation:\n    stop: first-failure\nfeedback:\n    showFailedCase: " + str(enabled).lower())
+					"evaluation:\n    stop: first-failure\nfeedback:\n    showDetails: " + details)
 				report = self.execute(request)
 				self.assertEqual(report["verdict"], "TLE")
-				if enabled:
+				self.assertEqual(report["showDetails"], details)
+				if details == "first-failure":
 					self.assertEqual(report["failedCase"], "7")
 				else:
 					self.assertNotIn("failedCase", report)
-				(self.work / "results").rename(self.work / str(enabled))
+				(self.work / "results").rename(self.work / details)
 
 	def test_interactive(self):
 		interactor = '#include "testlib.h"\n#include <iostream>\nint main(int c,char**v){registerInteraction(c,v);std::cout<<inf.readInt()<<std::endl;tout<<ouf.readInt()<<std::endl;quitf(_ok,"done");}'

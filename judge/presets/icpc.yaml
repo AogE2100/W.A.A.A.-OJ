@@ -1,6 +1,5 @@
 evaluation:
     stop: first-failure
 feedback:
-    showFailedCase: false
+    showDetails: all
     showPerformance: false
-    showCases: true

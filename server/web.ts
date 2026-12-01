@@ -1143,8 +1143,26 @@ type ReportedCase = {
 	memoryKiB?: number;
 };
 // Only the published feedback fields leave the server: no checker output, messages or inputs.
-function reportedCases(raw: { cases?: unknown; showCases?: unknown }, metrics: boolean) {
-	if (raw.showCases === false || !Array.isArray(raw.cases)) return undefined;
+type Details = "none" | "first-failure" | "all";
+// Read the judge's answer, falling back to results written before showDetails existed.
+function reportedDetails(raw: { showDetails?: unknown; showCases?: unknown; failedCase?: unknown }): Details {
+	const value = raw.showDetails;
+	if (value === "none" || value === "first-failure" || value === "all") return value;
+	if (raw.showCases === false) return raw.failedCase !== undefined ? "first-failure" : "none";
+	return "all";
+}
+// The pending page needs the same answer before the judge has written a result.
+function policyDetails(policy: unknown): Details {
+	if (typeof policy !== "string") return "all";
+	const explicit = /(^|\n)\s*showDetails:\s*['"]?(none|first-failure|all)['"]?\s*(?:#.*)?(?=\n|$)/.exec(
+		policy,
+	);
+	if (explicit) return explicit[2] as Details;
+	if (!/(^|\n)\s*showCases:\s*(false|off)\b/i.test(policy)) return "all";
+	return /(^|\n)\s*showFailedCase:\s*(true|on)\b/i.test(policy) ? "first-failure" : "none";
+}
+function reportedCases(raw: { cases?: unknown }, metrics: boolean) {
+	if (!Array.isArray(raw.cases)) return undefined;
 	const cases: ReportedCase[] = [];
 	for (const value of raw.cases) {
 		if (!value || typeof value !== "object") continue;
@@ -1221,12 +1239,8 @@ routes.get(["/submit/:submission", "/jobs/:jid"], (req, res) => {
 					if (!version) return undefined;
 					try {
 						const draft = JSON.parse(String(version.data));
-						// The judge reports showCases from this policy; keep the placeholders hidden too.
-						if (
-							typeof draft?.policy === "string" &&
-							/(^|\n)\s*showCases:\s*(false|off)\b/i.test(draft.policy)
-						)
-							return undefined;
+						// Only "all" draws the pending grid; none/first-failure stay invisible.
+						if (policyDetails(draft?.policy) !== "all") return undefined;
 						const cases = draft?.cases;
 						return cases && typeof cases === "object" ? Object.keys(cases).length : undefined;
 					} catch {
@@ -1235,7 +1249,9 @@ routes.get(["/submit/:submission", "/jobs/:jid"], (req, res) => {
 				})()
 			: undefined;
 	const metricsVisible = !participation || raw.showPerformance === true;
-	const cases = inRunningContest || isReport ? undefined : reportedCases(raw, metricsVisible);
+	// A running contest exposes neither the grid nor the first failing point.
+	const details = inRunningContest ? "none" : reportedDetails(raw);
+	const cases = details === "all" && !isReport ? reportedCases(raw, metricsVisible) : undefined;
 	const r = isReport
 		? raw
 		: {
@@ -1249,7 +1265,7 @@ routes.get(["/submit/:submission", "/jobs/:jid"], (req, res) => {
 					...(raw.scoring?.groups && { groups: raw.scoring.groups }),
 				}),
 				verdict: raw.verdict,
-				failedCase: raw.failedCase,
+				failedCase: details === "first-failure" ? raw.failedCase : undefined,
 				detail: raw.detail,
 				scoring: raw.scoring && { score: raw.scoring.score, maximum: raw.scoring.maximum },
 			};

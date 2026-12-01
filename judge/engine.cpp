@@ -497,7 +497,9 @@ Json judge(const Json& request, const fs::path& root) {
 	checker.testset = policy.testset;
 	if (task.interactor) task.interactor->testset = policy.testset;
 	result["showPerformance"] = policy.show_performance;
-	result["showCases"] = policy.show_cases;
+	result["showDetails"] = policy.show_details == waaa::Details::none
+								? "none"
+								: policy.show_details == waaa::Details::first_failure ? "first-failure" : "all";
 	result["cases"] = Json::array();
 	std::string verdict = "AC";
 	unsigned index = 0;
@@ -561,8 +563,9 @@ Json judge(const Json& request, const fs::path& root) {
 		if (result["scoring"]["score"] == result["scoring"]["maximum"])
 			verdict = "AC";
 	}
-	if (policy.show_failed_case && (verdict == "WA" || verdict == "PE" || verdict == "TLE" ||
-								   verdict == "MLE" || verdict == "OLE" || verdict == "RE")) {
+	if (policy.show_details == waaa::Details::first_failure &&
+		(verdict == "WA" || verdict == "PE" || verdict == "TLE" || verdict == "MLE" || verdict == "OLE" ||
+		 verdict == "RE")) {
 		for (const auto& row : result.at("cases")) {
 			if (row.at("verdict") == verdict) {
 				result["failedCase"] = row.at("id");
