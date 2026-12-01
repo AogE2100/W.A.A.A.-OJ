@@ -1220,7 +1220,14 @@ routes.get(["/submit/:submission", "/jobs/:jid"], (req, res) => {
 					const version = one("SELECT data FROM versions WHERE id=?", j.version);
 					if (!version) return undefined;
 					try {
-						const cases = JSON.parse(String(version.data))?.cases;
+						const draft = JSON.parse(String(version.data));
+						// The judge reports showCases from this policy; keep the placeholders hidden too.
+						if (
+							typeof draft?.policy === "string" &&
+							/(^|\n)\s*showCases:\s*(false|off)\b/i.test(draft.policy)
+						)
+							return undefined;
+						const cases = draft?.cases;
 						return cases && typeof cases === "object" ? Object.keys(cases).length : undefined;
 					} catch {
 						return undefined;
