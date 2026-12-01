@@ -78,11 +78,11 @@ provide(
 let timer: ReturnType<typeof setTimeout>;
 const route = useRoute();
 const pageKey = ref(0);
-const accessNoticeKey = ref(0);
-const showAccessNotice = ref(false);
-function confirmAccessSaved() {
-	accessNoticeKey.value++;
-	showAccessNotice.value = true;
+const settingsNoticeKey = ref(0);
+const showSettingsNotice = ref(false);
+function confirmSettingsSaved() {
+	settingsNoticeKey.value++;
+	showSettingsNotice.value = true;
 }
 const avatarRevision = ref(0);
 let refresh: AbortController | undefined;
@@ -140,10 +140,10 @@ onUnmounted(() => {
 
 <template>
 	<FloatingNotice
-		v-if="showAccessNotice"
-		:key="accessNoticeKey"
-		message="题目开放范围已保存"
-		@dismiss="showAccessNotice = false"
+		v-if="showSettingsNotice"
+		:key="settingsNoticeKey"
+		message="题目设置已保存"
+		@dismiss="showSettingsNotice = false"
 	/>
 	<a class="skip" href="#content">跳到主要内容</a>
 	<nav class="site-rail" aria-label="主导航">
@@ -297,7 +297,7 @@ onUnmounted(() => {
 			v-else-if="view.page === 'problem'"
 			v-bind="view.data"
 			:logged="!!view.user"
-			@access-saved="confirmAccessSaved"
+			@settings-saved="confirmSettingsSaved"
 		/>
 		<SubmitView v-else-if="view.page === 'submit'" v-bind="view.data" />
 		<JobView v-else-if="view.page === 'job'" v-bind="view.data" />

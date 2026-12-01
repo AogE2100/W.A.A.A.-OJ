@@ -88,11 +88,9 @@ export type StudioDraft = Omit<Draft, "cases"> & { cases: Record<string, StudioP
 export const difficulties = ["入门", "简单", "中等", "困难", "挑战"] as const;
 export interface Draft {
 	singleStatement?: true;
-	difficulty?: (typeof difficulties)[number];
 	default: "zh" | "en";
 	zh: Record<string, string>;
 	en: Record<string, string>;
-	tags: string;
 	publicFiles?: { name: string; digest: string }[];
 	samples: PublicSample[];
 	time: number;

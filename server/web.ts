@@ -20,7 +20,12 @@ import { teamsLists, versionTitle } from "./teams-lists.ts";
 import { dist, logged, page, externalViewer } from "./pages.ts";
 import { linkSync, mkdirSync, mkdtempSync, rmSync, unlinkSync } from "node:fs";
 import path from "node:path";
-import { submissionLanguages, allowedSubmissionLanguages, type Draft } from "../shared/problem.ts";
+import {
+	difficulties,
+	submissionLanguages,
+	allowedSubmissionLanguages,
+	type Draft,
+} from "../shared/problem.ts";
 import {
 	all,
 	blank,
@@ -197,10 +202,10 @@ routes.get("/profile", (_req, res) => {
 		rating: personalRating(uid),
 		info: profileInfo(uid),
 		problems: all(
-			`SELECT p.number AS id, json_extract(v.data,'$.difficulty') AS difficulty,
+			`SELECT p.number AS id, p.difficulty,
 				max(CASE WHEN j.state='done' AND json_extract(j.result,'$.verdict')='AC' THEN 1 ELSE 0 END) AS solved
-			FROM jobs j JOIN problems p ON p.id=j.problem JOIN versions v ON v.id=p.published
-			WHERE j.user=? AND j.kind='submit' AND (?=0 OR p.external_open=1) GROUP BY p.id ORDER BY p.number`,
+			FROM jobs j JOIN problems p ON p.id=j.problem
+			WHERE p.published IS NOT NULL AND j.user=? AND j.kind='submit' AND (?=0 OR p.external_open=1) GROUP BY p.id ORDER BY p.number`,
 			uid,
 			Number(externalViewer(res)),
 		),
@@ -391,7 +396,7 @@ routes.get("/", (req, res) => {
 			external,
 		),
 		problems: all(
-			`SELECT p.number AS id,${versionTitle} AS title,json_extract(v.data,'$.difficulty') AS difficulty
+			`SELECT p.number AS id,${versionTitle} AS title,p.difficulty
 			FROM problems p JOIN versions v ON v.id=p.published
 			WHERE ?=0 OR p.external_open=1 ORDER BY v.id DESC LIMIT 5`,
 			external,
@@ -420,7 +425,7 @@ routes.get("/problems", (req, res) => {
 		FROM jobs WHERE user=? AND kind='submit' GROUP BY problem
 	)
 	SELECT p.number AS id, json_extract(v.data,'$.zh.title') AS zh, json_extract(v.data,'$.en.title') AS en,
-		json_extract(v.data,'$.default') AS defaultLang, json_extract(v.data,'$.tags') AS tags,
+		json_extract(v.data,'$.default') AS defaultLang, p.tags,
 		s.total, s.accepted, mine.solved,
 		CASE WHEN mine.solved THEN 'AC'
 			WHEN latest.state='queued' THEN 'Queued'
@@ -839,18 +844,28 @@ function publicProblemId(value: unknown) {
 	);
 }
 routes.post("/p/:pid/access", (req, res) => {
-	if (!res.locals.g.user?.admin) reject("只有管理员可以更改题目开放范围", 403);
+	if (!res.locals.g.user?.admin) reject("只有管理员可以管理题目设置", 403);
 	const pid = publicProblemId(req.params.pid);
 	tx(() => {
-		if (problemAccessLocked(pid)) reject("对外比赛结束前，赛题开放范围由比赛统一决定", 409);
-		if (
-			!run(
-				"UPDATE problems SET external_open=? WHERE id=? AND published IS NOT NULL",
-				accessValue(req.body.externalOpen),
+		const { difficulty, tags, externalOpen } = req.body;
+		if (externalOpen !== undefined && problemAccessLocked(pid))
+			reject("对外比赛结束前，赛题开放范围由比赛统一决定", 409);
+		const p =
+			one(
+				"SELECT difficulty,tags,external_open FROM problems WHERE id=? AND deleted=0 AND published IS NOT NULL",
 				pid,
-			).changes
-		)
-			reject("没有这道题", 404);
+			) ?? reject("没有这道题", 404);
+		if (difficulty === undefined && tags === undefined && externalOpen === undefined)
+			reject("缺少题目设置");
+		if (difficulty !== undefined && difficulty !== "" && !difficulties.includes(difficulty))
+			reject("难度无效");
+		run(
+			"UPDATE problems SET difficulty=?,tags=?,external_open=? WHERE id=?",
+			difficulty === undefined ? p.difficulty : difficulty || null,
+			tags === undefined ? p.tags : problemTags(bounded(tags)).join("，"),
+			externalOpen === undefined ? p.external_open : accessValue(externalOpen),
+			pid,
+		);
 	});
 	res.redirect(303, "/p/" + req.params.pid);
 });
@@ -892,10 +907,11 @@ routes.get(["/p/:pid", "/p/:pid/submit"], (req, res) => {
 			: {
 					provider: one("SELECT name FROM users WHERE id=?", p.owner)?.name ?? null,
 					...(res.locals.g.user?.admin && {
+						difficulty: p.difficulty,
 						externalOpen: !!p.external_open,
 						accessLocked: problemAccessLocked(Number(p.id)),
 					}),
-					tags: problemTags(d.tags),
+					tags: problemTags(p.tags),
 					...one(
 						`SELECT count(*) AS submissions, count(*) FILTER (WHERE json_extract(result,'$.verdict')='AC') AS accepted
 				FROM jobs WHERE problem=? AND ${countedSubmissions}`,

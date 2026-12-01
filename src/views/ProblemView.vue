@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { difficulties } from "../../shared/problem.ts";
 import AppSelect from "../components/AppSelect.vue";
 import { loginRequiredPath } from "../../shared/account.ts";
 import { verdictClass, verdictLabel } from "../verdict.ts";
@@ -10,7 +11,7 @@ import CopyStatement from "../components/CopyStatement.vue";
 import { mainSections, statementLabels, attachmentPath, inputPath } from "../statement-markdown.ts";
 import StatementSamples from "../components/StatementSamples.vue";
 import type { Pages } from "../types/page.ts";
-const emit = defineEmits<{ accessSaved: [] }>();
+const emit = defineEmits<{ settingsSaved: [] }>();
 const props = defineProps<Pages["problem"] & { logged: boolean }>();
 const english = computed(() => props.lang === "en");
 const eventQuery = computed(() => (props.p.contest ? "&contest=" + props.p.contest : ""));
@@ -153,19 +154,29 @@ const labels = computed(() => statementLabels(props.lang));
 				</ul>
 			</section>
 			<section v-if="info?.externalOpen !== undefined" class="sheet">
-				<h2 id="problem-access-heading">题目开放范围</h2>
-				<p v-if="info.accessLocked">赛题开放范围由对外比赛统一决定，赛后可调整。</p>
+				<h2>题目管理</h2>
 				<Form
-					v-else
 					:target="'/p/' + p.id + '/access'"
 					inline-feedback
 					floating-feedback
-					class="problem-access-form"
-					@saved="emit('accessSaved')"
+					class="problem-settings-form"
+					@saved="emit('settingsSaved')"
 				>
 					<AppSelect
-						label="题目开放范围"
-						hide-label
+						label="难度"
+						name="difficulty"
+						:default-value="info.difficulty ?? ''"
+						:options="[{ value: '', label: '未分级' }, ...difficulties]"
+					/>
+					<label
+						>标签<input
+							name="tags"
+							:value="info.tags.join('，')"
+							placeholder="多个标签用逗号分隔"
+					/></label>
+					<AppSelect
+						label="开放范围"
+						:disabled="info.accessLocked"
 						name="externalOpen"
 						:default-value="info.externalOpen ? '1' : '0'"
 						:options="[
@@ -173,7 +184,8 @@ const labels = computed(() => statementLabels(props.lang));
 							{ value: '1', label: '对外开放' },
 						]"
 					/>
-					<button>保存范围</button>
+					<p v-if="info.accessLocked">赛题开放范围由对外比赛统一决定，赛后可调整。</p>
+					<button>保存设置</button>
 				</Form>
 			</section>
 		</aside>
@@ -181,11 +193,15 @@ const labels = computed(() => statementLabels(props.lang));
 </template>
 
 <style scoped>
-.problem-access-form {
+.problem-settings-form {
 	display: grid;
 	gap: 12px;
 }
-.problem-access-form button {
+.problem-settings-form > label,
+.problem-settings-form :deep(.app-select) {
+	margin: 0;
+}
+.problem-settings-form > button {
 	justify-self: start;
 }
 </style>

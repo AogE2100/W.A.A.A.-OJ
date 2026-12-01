@@ -236,6 +236,7 @@ export type Pages = {
 		t: Record<string, string>;
 		preview?: boolean;
 		info?: {
+			difficulty?: string | null;
 			externalOpen?: boolean;
 			accessLocked?: boolean;
 			provider: string | null;

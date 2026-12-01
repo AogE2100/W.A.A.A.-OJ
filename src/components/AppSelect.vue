@@ -260,11 +260,13 @@ li {
 }
 .app-select > button {
 	align-items: stretch;
+	min-height: 38px;
 	padding: 0;
 	gap: 0;
 }
 .value {
-	padding: 8px 12px;
+	/* Optically center the glyphs within the control's line box. */
+	padding: 8px 12px 4px;
 	align-self: center;
 }
 .arrow {

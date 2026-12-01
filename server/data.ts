@@ -3,7 +3,6 @@ import { crc32 } from "node:zlib";
 import yauzl from "yauzl";
 import {
 	builtinCheckers,
-	difficulties,
 	isPointNumber,
 	acceptedSourceExtensions,
 	sourceLanguage,
@@ -347,11 +346,6 @@ export function edit(
 			break;
 		}
 		case "statement":
-			if (f.difficulty !== undefined) {
-				const level = difficulties.find((name) => name === f.difficulty);
-				if (f.difficulty && !level) reject("难度无效");
-				d.difficulty = level;
-			}
 			if (f.default !== "zh" && f.default !== "en") reject("默认语言无效");
 			if (f.statementLanguages !== undefined) {
 				if (f.statementLanguages === "both") delete d.singleStatement;
@@ -367,7 +361,6 @@ export function edit(
 				);
 			Object.assign(d, {
 				default: f.default,
-				tags: bounded(f.tags),
 				time: integer(f.time, 1, 10),
 				memory: integer(f.memory, 32, 512),
 			});
