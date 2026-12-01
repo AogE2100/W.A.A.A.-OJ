@@ -823,6 +823,20 @@ int main(int argc,char** argv) {
 		self.assertEqual(json.loads(replay.stdout)["verdict"],"OK")
 		db.close()
 
+	def test_inline_selftest_worker(self):
+		with sqlite3.connect(self.work / "oj.sqlite") as db:
+			db.executescript((TESTLIB.parents[1] / "server/schema.sql").read_text())
+			payload = {"language": "c", "source": "#include <stdio.h>\nint main(){int x;scanf(\"%d\",&x);printf(\"%d\",x*x);}", "input": "7"}
+			db.execute("INSERT INTO selftests(token,limits,payload,expires) VALUES('test','{}',?,unixepoch()+300)", (json.dumps(payload),))
+			db.commit()
+			subprocess.run([BINARY, "worker-once", self.work, TESTLIB], check=True, timeout=60)
+			result, payload = db.execute("SELECT result,payload FROM selftests").fetchone()
+			result = json.loads(result)
+			self.assertEqual((result["verdict"], result["output"]), ("OK", "49"))
+			self.assertEqual(json.loads(payload), {})
+			self.assertEqual(db.execute("SELECT count(*) FROM judgements").fetchone()[0], 0)
+			self.assertFalse(list((self.work / "artifacts").iterdir()))
+
 	def test_contest_version_survives_cleanup(self):
 		with sqlite3.connect(self.work/"oj.sqlite") as db:
 			db.executescript((TESTLIB.parents[1]/"server/schema.sql").read_text())

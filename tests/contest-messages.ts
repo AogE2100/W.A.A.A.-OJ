@@ -166,7 +166,8 @@ try {
 	const submissionIds: number[] = [];
 	for (const participant of [cap, solo]) {
 		const token = (await (await participant.request.get("/api/contests/1")).json()).token;
-		const response = await participant.request.post("/api/p/" + problem.id + "?contest=1", {
+		const endpoint = "/api/p/" + problem.id + "?contest=1";
+		const response = await participant.request.post(endpoint, {
 			form: { token, version: "1", language: "c", code: "int main(void) { return 0; }" },
 			maxRedirects: 0,
 		});
@@ -180,16 +181,24 @@ try {
 		.click();
 	for (const id of submissionIds) {
 		await admin.getByRole("link", { name: "#" + id, exact: true }).click();
+		await admin.waitForURL(baseURL + "/submit/" + id);
 		await admin.getByRole("heading", { name: "提交结果 #" + id, exact: true }).waitFor();
 		await admin.goBack();
 	}
+	assert.deepEqual(submissionIds, [1, 2]);
+	const [first] = (await board(mate)).jobs;
+	await admin.goto("/jobs/" + first.id);
+	await admin.waitForURL(baseURL + "/submit/" + submissionIds[0]);
+	await admin.getByRole("heading", { name: "提交结果 #" + submissionIds[0], exact: true }).waitFor();
+	await admin.goto("/jobs/1");
+	await admin.getByRole("heading", { name: "验题报告 r1", exact: true }).waitFor();
 	assert.deepEqual((await board(admin, 2)).jobs, []);
 	assert.deepEqual((await board(guest)).jobs, []);
 	assert.deepEqual(
-		(await board(mate)).jobs.map((job) => job.id),
+		(await board(mate)).jobs.map((job) => job.submissionNumber),
 		[submissionIds[0]],
 	);
-	assert.equal((await mate.request.get("/api/jobs/" + submissionIds[1])).status(), 403);
+	assert.equal((await mate.request.get("/api/submit/" + submissionIds[1])).status(), 403);
 	for (const status of ["pending", "cancelled"]) {
 		run("INSERT OR REPLACE INTO registration_status VALUES(1,?)", status);
 		assert.equal((await board(mate)).questions.length, 0);

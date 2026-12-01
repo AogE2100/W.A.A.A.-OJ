@@ -44,9 +44,9 @@ const states: Record<string, string> = { queued: "排队中", running: "评测�
 						</span>
 						<a
 							class="detail"
-							:href="'/jobs/' + job.id"
-							:aria-label="'查看提交 #' + job.id + ' 的详情'"
-							>#{{ job.id }} ↗</a
+							:href="'/submit/' + job.submissionNumber"
+							:aria-label="'查看提交 #' + job.submissionNumber + ' 的详情'"
+							>#{{ job.submissionNumber }} ↗</a
 						>
 					</li>
 				</ul>

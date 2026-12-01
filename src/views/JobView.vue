@@ -9,7 +9,8 @@ defineProps<Pages["job"]>();
 	<p class="meta">{{ j.number ? "P" + j.number : "未发布草稿" }}</p>
 	<h1 class="section-bar">
 		<template v-if="j.kind === 'verify'">验题报告 r{{ j.revision }}</template>
-		<template v-else>{{ j.kind === "trial" ? "测试报告" : "提交结果" }} #{{ j.id }}</template>
+		<template v-else-if="j.kind === 'submit'">提交结果 #{{ j.submissionNumber }}</template>
+		<template v-else>测试报告 #{{ j.id }}</template>
 	</h1>
 	<p v-if="j.state !== 'done'" role="status">
 		{{ j.state === "queued" ? "排队中，等待 worker" : "评测中" }}
@@ -58,17 +59,10 @@ defineProps<Pages["job"]>();
 		</h2>
 		<p v-if="j.judgement">评测 #{{ j.judgement }}</p>
 		<p v-if="r.scoring">得分 {{ r.scoring.score }} / {{ r.scoring.maximum }}</p>
-		<template v-if="j.kind === 'selftest' && r.output !== undefined">
-			<h3>程序输出</h3>
-			<pre>{{ r.output }}</pre>
-			<p v-if="r.truncated">
-				输出预览已截断 · <a :href="'/api/jobs/' + j.id + '/output'">下载完整输出</a>
-			</p>
-		</template>
 		<p v-if="r.run">CPU {{ Math.round(r.run.cpuSeconds * 1000) }} ms · 内存 {{ r.run.memoryKiB }} KiB</p>
 		<pre v-if="r.detail">{{ r.detail }}</pre>
 	</template>
-	<Form inline-feedback v-if="j.canRejudge" :target="'/jobs/' + j.id + '/rejudge'"
+	<Form inline-feedback v-if="j.canRejudge" :target="'/submit/' + j.submissionNumber + '/rejudge'"
 		><button>重新评测</button></Form
 	>
 	<a
