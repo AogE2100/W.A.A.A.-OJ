@@ -447,7 +447,7 @@ contests.get("/contests/:cid", (req, res) => {
 		jobs:
 			admin || mine
 				? all(
-						`SELECT j.id,p.number AS problem,u.name,j.state,unixepoch(j.created)-? AS elapsedSeconds,json_extract(j.result,'$.verdict') AS verdict,json_extract(j.result,'$.failedCase') AS failedCase,json_extract(j.result,'$.scoring.score') AS score FROM contest_jobs cj JOIN jobs j ON j.id=cj.job JOIN problems p ON p.id=j.problem JOIN users u ON u.id=j.user
+						`SELECT j.id,j.submission_number AS submissionNumber,p.number AS problem,u.name,j.state,unixepoch(j.created)-? AS elapsedSeconds,json_extract(j.result,'$.verdict') AS verdict,json_extract(j.result,'$.failedCase') AS failedCase,json_extract(j.result,'$.scoring.score') AS score FROM contest_jobs cj JOIN jobs j ON j.id=cj.job JOIN problems p ON p.id=j.problem JOIN users u ON u.id=j.user
 			JOIN contest_entries entry ON entry.id=cj.entry
 			WHERE entry.contest=? AND (? OR cj.entry=?) AND j.kind='submit' ORDER BY j.id DESC`,
 						e.start,

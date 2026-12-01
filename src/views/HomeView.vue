@@ -214,8 +214,9 @@ const states: Record<string, string> = { queued: "排队中", running: "评测�
 				</header>
 				<ul v-if="jobs.length" class="rows">
 					<li v-for="j in jobs" :key="j.id" class="job-row">
-						<a :href="'/jobs/' + j.id"
-							><small>#{{ j.id }} · P{{ j.problem }}</small>{{ j.title || "P" + j.problem }}</a
+						<a :href="'/submit/' + j.submissionNumber"
+							><small>#{{ j.submissionNumber }} · P{{ j.problem }}</small
+							>{{ j.title || "P" + j.problem }}</a
 						>
 						<span class="status" :class="verdictClass(j.verdict, j.score)">{{
 							verdictLabel(j.verdict, j.failedCase) || states[j.state] || j.state

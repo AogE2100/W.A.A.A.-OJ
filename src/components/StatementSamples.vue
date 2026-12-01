@@ -2,6 +2,7 @@
 import { computed, ref } from "vue";
 import { sampleGutter, type SampleGrouping } from "../../shared/sample.ts";
 import { statementLabels } from "../statement-markdown.ts";
+import CopyButton from "./CopyButton.vue";
 const props = defineProps<{
 	lang: "en" | "zh";
 	input: string;
@@ -15,12 +16,17 @@ const gutters = computed(() => ({
 	output: sampleGutter(props.output, "output", props.grouping),
 }));
 const feedback = ref("");
+const failed = ref(false);
 async function copySample(kind: "input" | "output") {
 	try {
 		await navigator.clipboard.writeText(kind === "input" ? props.input : props.output);
 		feedback.value = `已复制样例${kind === "input" ? "输入" : "输出"}`;
+		failed.value = false;
+		return true;
 	} catch {
 		feedback.value = "请选中样例文本后复制。";
+		failed.value = true;
+		return false;
 	}
 }
 </script>
@@ -30,13 +36,11 @@ async function copySample(kind: "input" | "output") {
 		<div v-for="kind in ['input', 'output'] as const" :key="kind" class="sample-block">
 			<div class="sample-label">
 				<h3>{{ kind === "input" ? labels.sampleInput : labels.sampleOutput }}</h3>
-				<button
-					type="button"
+				<CopyButton
+					label="复制"
 					:aria-label="'复制样例' + (kind === 'input' ? '输入' : '输出')"
-					@click="copySample(kind)"
-				>
-					复制
-				</button>
+					:copy="() => copySample(kind)"
+				/>
 			</div>
 			<div class="sample-content">
 				<pre class="sample-gutter" aria-hidden="true" :title="grouping ? '测试组号' : '行号'">{{
@@ -45,6 +49,6 @@ async function copySample(kind: "input" | "output") {
 				<pre>{{ kind === "input" ? input : output }}</pre>
 			</div>
 		</div>
-		<small role="status">{{ feedback }}</small>
+		<small role="status" :class="{ 'sr-only': !failed }">{{ feedback }}</small>
 	</section>
 </template>

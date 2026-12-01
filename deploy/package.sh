@@ -22,7 +22,7 @@ nodebin=$(node -p 'process.execPath')
 cp "$nodebin" "$oj/bin/node"
 cp "$(dirname "$nodebin")/../LICENSE" "$oj/bin/NODE-LICENSE"
 cp judge/build/catsilicide "$judge/bin/"
-cp -R vendor/testlib csitest/include judge/presets "$judge/"
+cp -R vendor/testlib csitest/include csitest/checkers judge/presets "$judge/"
 cp judge/install*toolchains.sh "$judge/"
 cp docs/releases.md "$oj/README.md"
 cp docs/releases.md "$judge/README.md"
@@ -44,7 +44,7 @@ judge_version=$(<judge/build/project-version.txt)
 library_version=$(<judge/build/csitest/project-version.txt)
 tar -C "$work" -czf "$out/catsilicide-$judge_version-linux-$arch.tar.gz" judge
 library="csitest-$library_version.tar.gz"
-tar -czf "$out/$library" csitest/{CMakeLists.txt,README.md,include,tests}
+tar -czf "$out/$library" csitest/{CMakeLists.txt,README.md,include,checkers,tests}
 tar -xzf "$out/$library" -C "$work"
 cmake -S "$work/csitest" -B "$work/library-build"
 cmake --build "$work/library-build" --parallel 2

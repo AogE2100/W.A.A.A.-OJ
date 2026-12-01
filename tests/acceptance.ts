@@ -385,7 +385,12 @@ int main(int argc,char** argv) {
 	const pairedVerdict = await report(player, pairedSubmission);
 	assert.equal(pairedVerdict.verdict, "WA");
 	const pairedRows = JSON.parse(
-		String(one("SELECT result FROM jobs WHERE id=?", Number(pairedSubmission.split("/").pop()))!.result),
+		String(
+			one(
+				"SELECT result FROM jobs WHERE submission_number=?",
+				Number(pairedSubmission.split("/").pop()),
+			)!.result,
+		),
 	).cases;
 	assert.deepEqual(
 		pairedRows
@@ -448,7 +453,7 @@ int main(int argc, char **argv) {
 	assert.equal((await report(player, tagged)).verdict, "AC");
 	assert.equal((await author.view("/history", "history")).jobs.length, 0);
 	assert.deepEqual(
-		new Set((await player.view("/history", "history")).jobs.map((job) => job.id)),
+		new Set((await player.view("/history", "history")).jobs.map((job) => job.submissionNumber)),
 		new Set(
 			[pairedSubmission, submission, wa, newSubmission, tagged].map((url) =>
 				Number(url.split("/").pop()),
@@ -466,14 +471,23 @@ int main(int argc, char **argv) {
 	assert.equal((await report(player, submission)).verdict, "AC");
 	assert.notEqual((await player.view(submission, "job")).j.judgement, first.j.judgement);
 	assert.equal(one("SELECT created FROM jobs WHERE id=?", first.j.id)!.created, created);
-	const self = await player.post("/p/1000", {
+	async function selftest(values: Record<string, string>) {
+		const res = await player.request(
+			"/p/1000",
+			new URLSearchParams({ ...values, operation: "selftest" }),
+		);
+		assert.equal(res.status, 200, res.html);
+		return JSON.parse(res.html) as Pages["job"]["r"];
+	}
+	const self = await selftest({
 		version: v2,
-		operation: "selftest",
 		language: "python3",
 		input: "9",
 		code: "print(int(input())+2)",
 	});
-	assert.equal((await report(player, self)).output, "11\n");
+	assert.equal(self.output, "11\n");
+	assert.equal(one("SELECT count(*) AS n FROM selftests")!.n, 0);
+	assert.equal(one("SELECT count(*) AS n FROM jobs WHERE kind='selftest'")!.n, 0);
 	console.log("PASS 重评保留提交时间并建立新评测，自测返回实际输出");
 	const cppVersion = '#include <cstdio>\nint main(){printf("%s %ld",__VERSION__,(long)__cplusplus);}';
 	const javaVersion =
@@ -501,13 +515,11 @@ int main(int argc, char **argv) {
 			"3.9.18 PyPy",
 		],
 	]) {
-		const job = await player.post("/p/1000", {
+		const result = await selftest({
 			version: v2,
-			operation: "selftest",
 			code,
 			...(language ? { language } : {}),
 		});
-		const result = await report(player, job);
 		assert.equal(result.output?.trim(), expected, JSON.stringify(result));
 	}
 	console.log("PASS 默认环境、五种主版本及四种可选版本实际编译运行");
@@ -582,8 +594,8 @@ int main(int c,char**v){registerTestlibCmd(c,v);long long x=ouf.readLong();if(x=
 	named.append("sources", new Blob(["from helper import value\nprint(value+int(input()))"]), "solution.py");
 	for (let i = 2; i < 10; ++i) named.append("sources", new Blob([""]), "module" + i + ".py");
 	const ten = await player.request("/p/1000", named);
-	assert.equal(ten.status, 303, ten.html);
-	assert.equal((await report(player, ten.location)).output, "7\n");
+	assert.equal(ten.status, 200, ten.html);
+	assert.equal(JSON.parse(ten.html).output, "7\n");
 	named.append("sources", new Blob([""]), "eleven.py");
 	assert.equal((await player.request("/p/1000", named)).status, 400);
 	console.log("PASS 10 个文件保留文件名和入口，11 个文件被拒绝");
@@ -611,7 +623,7 @@ int main(int c,char**v){registerTestlibCmd(c,v);long long x=ouf.readLong();if(x=
 		for (const [name, data] of files) form.append("answers", data, name);
 		const r = await player.request("/p/1000/answers/" + v4, form);
 		assert.equal(r.status, expected, r.html);
-		return expected === 201 ? "/jobs/" + JSON.parse(r.html).job : "";
+		return expected === 201 ? "/submit/" + JSON.parse(r.html).submissionNumber : "";
 	}
 	const correct = new Blob([example("positive.out")]);
 	const partial = await answers([["1.out", correct]]);
@@ -645,7 +657,10 @@ int main(int c,char**v){registerTestlibCmd(c,v);long long x=ouf.readLong();if(x=
 	const omitted = await answers([["2.out", new Blob(["-1"])]]);
 	assert.equal((await report(player, omitted)).scoring?.score, 25);
 	const rows = JSON.parse(
-		String(one("SELECT result FROM jobs WHERE id=?", Number(omitted.split("/").pop()))!.result),
+		String(
+			one("SELECT result FROM jobs WHERE submission_number=?", Number(omitted.split("/").pop()))!
+				.result,
+		),
 	).cases;
 	assert.equal(rows[0].missingOutput, true);
 	console.log("PASS 工作台发布答案题，公开输入、散文件与 ZIP 满分、缺交部分分和重评");

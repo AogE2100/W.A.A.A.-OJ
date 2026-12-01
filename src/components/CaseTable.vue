@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { type Point } from "../../shared/problem.ts";
+import type { StudioPoint } from "../../shared/problem.ts";
 import Form from "./ActionForm.vue";
 
 const props = defineProps<{
 	canEdit: boolean;
 	stage: string;
-	cases: Record<string, Point>;
+	cases: Record<string, StudioPoint>;
 	problem: number;
 	revision: number;
 }>();
@@ -19,8 +19,8 @@ type Part = "in" | "out";
 type Panel = "preview" | "download" | "generator";
 const panel = ref<{ id: string; mode: Panel }>();
 const previews = ref<{ part: Part; text: string; truncated: boolean }[]>([]);
-function parts(point: Point): Part[] {
-	return point.out === undefined && !point.outFile ? ["in"] : ["in", "out"];
+function parts(point: StudioPoint): Part[] {
+	return point.hasAnswer ? ["in", "out"] : ["in"];
 }
 function url(id: string, part: Part) {
 	return `/api/studio/${props.problem}/points/${encodeURIComponent(id)}/${part}?rev=${props.revision}&stage=${encodeURIComponent(props.stage)}`;

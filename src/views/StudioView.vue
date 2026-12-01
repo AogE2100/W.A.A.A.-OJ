@@ -186,13 +186,13 @@ const sections = {
 	evaluation: "评测配置",
 	programs: "出题程序",
 	checker: "检查器",
-	cases: "测试数据",
+	samples: "测试数据",
 	verify: "验题与发布",
 };
 const route = useRoute();
 const active = computed(() => {
 	const key = route.hash.slice(1);
-	if (key === "samples") return key;
+	if (key === "cases") return key;
 	return Object.hasOwn(sections, key) ? (key as keyof typeof sections) : "overview";
 });
 const currentReport = computed(() => props.reports.find((report) => report.rev === props.p.rev));
@@ -226,7 +226,7 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 				:key="key"
 				:href="'#' + key"
 				:aria-current="
-					active === key || (key === 'cases' && active === 'samples') ? 'page' : undefined
+					active === key || (key === 'samples' && active === 'cases') ? 'page' : undefined
 				"
 				>{{ label }}</a
 			>
@@ -267,7 +267,7 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 								<dd>{{ Object.keys(d.programs).length }} 份</dd>
 							</div>
 							<div>
-								<dt><a href="#cases">测试数据</a></dt>
+								<dt><a href="#samples">测试数据</a></dt>
 								<dd>{{ Object.keys(d.cases).length }} 个测试点</dd>
 							</div>
 							<div>
@@ -287,11 +287,10 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 					</aside>
 				</div>
 			</section>
-			<section v-show="active === 'statement'" class="sheet">
-				<Form class="work-split" action-name="statement" :revision="p.rev">
-					<div>
+			<section v-show="active === 'statement'" class="sheet work-split statement-layout">
+				<Form class="statement-form" action-name="statement" :revision="p.rev">
+					<div class="statement-editor">
 						<h2>{{ canEdit ? "编辑题面" : "查看题面" }}</h2>
-						<p class="meta">正文支持 Markdown，可使用列表、表格和代码块。</p>
 						<div class="mode-switch" role="group" aria-label="题面语言">
 							<span
 								v-for="lang in availableLanguages"
@@ -349,6 +348,7 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 								/>
 								<textarea
 									v-else
+									:rows="key === 'body' ? 5 : 3"
 									:name="lang + '_' + key"
 									:readonly="!canEdit"
 									v-model="statements[lang][key]"
@@ -394,28 +394,30 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 						</div>
 					</aside>
 				</Form>
-			</section>
-			<section v-show="active === 'statement'" class="sheet">
-				<h2>公开附件</h2>
-				<Form
-					v-for="file in d.publicFiles"
-					:key="file.name"
-					action-name="delete_attachment"
-					:revision="p.rev"
-				>
-					<input type="hidden" name="name" :value="file.name" />{{ file.name }}
-					<button v-if="canEdit">移除</button>
-				</Form>
-				<Form
-					v-if="canEdit"
-					:key="formKeys.attachment"
-					action-name="attachment"
-					:revision="p.rev"
-					enctype="multipart/form-data"
-				>
-					<label>附件（每份最多 4 MiB）<input type="file" name="attachment" required /></label>
-					<button>加入附件</button>
-				</Form>
+				<section class="work-side">
+					<h2>公开附件</h2>
+					<Form
+						v-for="file in d.publicFiles"
+						:key="file.name"
+						class="row-actions attachment-row"
+						action-name="delete_attachment"
+						:revision="p.rev"
+					>
+						<input type="hidden" name="name" :value="file.name" />
+						<span>{{ file.name }}</span>
+						<button v-if="canEdit">移除</button>
+					</Form>
+					<Form
+						v-if="canEdit"
+						:key="formKeys.attachment"
+						action-name="attachment"
+						:revision="p.rev"
+						enctype="multipart/form-data"
+					>
+						<label>附件（每份最多 4 MiB）<input type="file" name="attachment" required /></label>
+						<button>加入附件</button>
+					</Form>
+				</section>
 			</section>
 			<section v-show="active === 'evaluation'" class="sheet">
 				<h2>评测配置</h2>
@@ -722,7 +724,7 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 				<p v-if="!reports.length" class="muted">尚无验题报告。</p>
 				<ul v-else class="report-history" aria-label="验题报告">
 					<li v-for="j in reports" :key="j.id">
-						<a :href="'/jobs/' + j.id">报告 #{{ j.id }} · r{{ j.revision }}</a>
+						<a :href="'/jobs/' + j.id">报告 r{{ j.revision }}</a>
 						<span :class="verdictClass(j.verdict)">{{ reportStatus(j) }}</span>
 						<Form
 							v-if="
@@ -743,13 +745,13 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 				<details v-if="submissions.length">
 					<summary>最近提交与重评</summary>
 					<div v-for="job in submissions" :key="job.id">
-						提交 #{{ job.id }} ·
+						提交 #{{ job.submissionNumber }} ·
 						<span class="status" :class="verdictClass(job.verdict, job.score)">{{
 							verdictLabel(job.verdict, job.failedCase) ?? job.state
 						}}</span>
 						<Form
 							v-if="canEdit && job.state === 'done' && job.material"
-							:target="'/jobs/' + job.id + '/rejudge'"
+							:target="'/submit/' + job.submissionNumber + '/rejudge'"
 							><button>重新评测</button></Form
 						>
 					</div>

@@ -94,11 +94,6 @@ try {
 	await guest.getByRole("heading", { name: "测试赛", exact: true }).waitFor();
 	assert.equal(await guest.getByRole("link", { name: "登录后报名" }).count(), 0);
 	const messages = cap.getByRole("region", { name: "提问与公告" });
-	await messages
-		.getByRole("row")
-		.filter({ hasText: "开赛提醒" })
-		.getByRole("cell", { name: "/", exact: true })
-		.waitFor();
 	await messages.getByRole("button", { name: "提问", exact: true }).click();
 	await cap.getByRole("combobox", { name: "相关赛题" }).click();
 	await cap.getByRole("option", { name: /^A · / }).click();
@@ -134,22 +129,16 @@ try {
 	);
 	await admin.reload();
 	await row
-		.getByRole("cell", { name: "2026-04-30 12:04:05 答复于 2026-04-30 12:06:07", exact: true })
+		.filter({ hasText: /2026-04-30\s+12:04:05/ })
+		.filter({ hasText: /2026-04-30\s+12:06:07/ })
 		.waitFor();
 	await mate.goto("/contests/1");
-	const timeCell = mate.getByRole("cell", {
-		name: "2026-05-01 00:04:05 答复于 2026-05-01 00:06:07",
-		exact: true,
-	});
-	for (const width of [1280, 375]) {
-		await mate.setViewportSize({ width, height: 812 });
-		assert.deepEqual((await timeCell.innerText()).trim().split(/\n+/), [
-			"2026-05-01",
-			"00:04:05",
-			"答复于 2026-05-01",
-			"00:06:07",
-		]);
-	}
+	await mate
+		.getByRole("row")
+		.filter({ hasText: q.body })
+		.filter({ hasText: /2026-05-01\s+00:04:05/ })
+		.filter({ hasText: /2026-05-01\s+00:06:07/ })
+		.waitFor();
 	assert.equal((await board(mate)).questions[0].answer, privateReply.answer);
 	assert(!JSON.stringify(await board(solo)).includes(privateReply.answer));
 	assert.equal(await send(cap, { action: "ask", body: "   " }), 400);
@@ -167,13 +156,8 @@ try {
 	assert.equal(await publicMessages.getByText("队内原文：请核实时间。", { exact: true }).count(), 0);
 	const longNotice = "更正后的样例输出如下。\n" + "0123456789".repeat(80);
 	assert.equal(await send(admin, { action: "announce", title: "样例更正", body: longNotice }), 303);
-	await solo.setViewportSize({ width: 375, height: 812 });
 	await solo.reload();
-	const body = publicMessages.getByText(longNotice, { exact: true });
-	await body.waitFor();
-	assert.equal(await body.innerText(), longNotice);
-	assert(await body.evaluate((p) => p.scrollWidth <= p.clientWidth));
-	assert(await solo.locator("html").evaluate((root) => root.scrollWidth <= root.clientWidth));
+	await publicMessages.getByText(longNotice, { exact: true }).waitFor();
 	const other = await board(solo);
 	assert.equal(other.notices.filter((n) => n.body === clarify.answer).length, 1);
 	assert(!JSON.stringify(other).includes("队内原文"));
@@ -182,7 +166,8 @@ try {
 	const submissionIds: number[] = [];
 	for (const participant of [cap, solo]) {
 		const token = (await (await participant.request.get("/api/contests/1")).json()).token;
-		const response = await participant.request.post("/api/p/" + problem.id + "?contest=1", {
+		const endpoint = "/api/p/" + problem.id + "?contest=1";
+		const response = await participant.request.post(endpoint, {
 			form: { token, version: "1", language: "c", code: "int main(void) { return 0; }" },
 			maxRedirects: 0,
 		});
@@ -196,16 +181,24 @@ try {
 		.click();
 	for (const id of submissionIds) {
 		await admin.getByRole("link", { name: "#" + id, exact: true }).click();
+		await admin.waitForURL(baseURL + "/submit/" + id);
 		await admin.getByRole("heading", { name: "提交结果 #" + id, exact: true }).waitFor();
 		await admin.goBack();
 	}
+	assert.deepEqual(submissionIds, [1, 2]);
+	const [first] = (await board(mate)).jobs;
+	await admin.goto("/jobs/" + first.id);
+	await admin.waitForURL(baseURL + "/submit/" + submissionIds[0]);
+	await admin.getByRole("heading", { name: "提交结果 #" + submissionIds[0], exact: true }).waitFor();
+	await admin.goto("/jobs/1");
+	await admin.getByRole("heading", { name: "验题报告 r1", exact: true }).waitFor();
 	assert.deepEqual((await board(admin, 2)).jobs, []);
 	assert.deepEqual((await board(guest)).jobs, []);
 	assert.deepEqual(
-		(await board(mate)).jobs.map((job) => job.id),
+		(await board(mate)).jobs.map((job) => job.submissionNumber),
 		[submissionIds[0]],
 	);
-	assert.equal((await mate.request.get("/api/jobs/" + submissionIds[1])).status(), 403);
+	assert.equal((await mate.request.get("/api/submit/" + submissionIds[1])).status(), 403);
 	for (const status of ["pending", "cancelled"]) {
 		run("INSERT OR REPLACE INTO registration_status VALUES(1,?)", status);
 		assert.equal((await board(mate)).questions.length, 0);

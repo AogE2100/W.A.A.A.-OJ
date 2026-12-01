@@ -137,7 +137,7 @@ const labels = computed(() => statementLabels(props.lang));
 				<ul v-else>
 					<li v-for="j in recent" :key="j.id">
 						<div>
-							<a :href="'/jobs/' + j.id">#{{ j.id }}</a
+							<a :href="'/submit/' + j.submissionNumber">#{{ j.submissionNumber }}</a
 							><small class="meta"
 								><time v-if="j.created" :datetime="j.created"
 									>{{ submissionDate.format(new Date(j.created)) }}

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { Draft } from "../shared/problem.ts";
+import type { Draft, StudioDraft } from "../shared/problem.ts";
 import { isPointNumber } from "../shared/problem.ts";
 import { one, run, reject } from "./store.ts";
 
@@ -15,6 +15,17 @@ export function stagedDraft(base: Base, uid: number, stage?: string) {
 	);
 	return String(row?.draft ?? reject("临时编辑已过期或不属于当前窗口，请重新打开工作台", 409));
 }
+// Full test files stay in the stored draft and are served by the point download/preview endpoint.
+export function studioDraft(draft: Draft): StudioDraft {
+	const cases: StudioDraft["cases"] = {};
+	for (const [id, point] of Object.entries(draft.cases)) {
+		const { source, generator, args, seed, batch, outputIndex } = point;
+		cases[id] = { source, generator, args, seed, batch, outputIndex };
+		if (point.out !== undefined || point.outFile) cases[id].hasAnswer = true;
+	}
+	return { ...draft, cases };
+}
+
 export function stageEdit(base: Base, uid: number, d: Draft) {
 	const stage = randomBytes(24).toString("hex");
 	run(
@@ -25,7 +36,7 @@ export function stageEdit(base: Base, uid: number, d: Draft) {
 		base.rev,
 		JSON.stringify(d),
 	);
-	return { stage, draft: d };
+	return { stage, draft: studioDraft(d) };
 }
 // Caller holds BEGIN IMMEDIATE from permission/revision checks through job creation.
 export function commitDraft(base: Base, uid: number, raw: string, verify: boolean) {
