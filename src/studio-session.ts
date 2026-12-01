@@ -1,6 +1,6 @@
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, shallowRef, type ComputedRef } from "vue";
 import { navigate as go, router } from "./router.ts";
-import type { Draft } from "../shared/problem.ts";
+import type { StudioDraft } from "../shared/problem.ts";
 import type { Pages } from "./types/page.ts";
 
 type Operation = { url: string; data: FormData };
@@ -221,7 +221,7 @@ export function useStudioSession(
 			}
 			failedSave = undefined;
 			stage.value = result.stage;
-			d.value = result.draft as Draft;
+			d.value = result.draft as StudioDraft;
 			reset(kind);
 			await nextTick();
 			for (const current of forms())

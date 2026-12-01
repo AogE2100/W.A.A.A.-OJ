@@ -39,7 +39,7 @@ import {
 import { archive, bounded, decode, edit, key, namedSources, pointNumber, zipSizeLimit } from "./data.ts";
 
 import { loginRequiredPath } from "../shared/account.ts";
-import { stagedDraft, stageEdit, commitDraft } from "./studio.ts";
+import { stagedDraft, stageEdit, commitDraft, studioDraft } from "./studio.ts";
 import { receiveAnswers } from "./answers.ts";
 
 export const app = express();
@@ -583,7 +583,7 @@ routes.get("/studio/:pid", (req, res) => {
 			published: p.published,
 			revision: one("SELECT count(*) AS n FROM jobs WHERE problem=? AND kind='verify'", p.id)!.n,
 		},
-		d: draftOf(p.draft),
+		d: studioDraft(draftOf(p.draft)),
 		submissions: all(
 			"SELECT id,state,json_extract(result,'$.verdict') AS verdict, json_extract(result,'$.failedCase') AS failedCase, json_extract(result,'$.scoring.score') AS score, version IS NOT NULL AS material FROM jobs WHERE kind='submit' AND problem=? ORDER BY id DESC LIMIT 30",
 			p.id,

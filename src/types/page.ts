@@ -1,5 +1,5 @@
 import type { PublicSample } from "../../shared/sample.ts";
-import type { Draft, SubmissionLanguage } from "../../shared/problem.ts";
+import type { Draft, StudioDraft, SubmissionLanguage } from "../../shared/problem.ts";
 
 export type User = { id: number; name: string; admin: number; author: number; external: number };
 type Problem = {
@@ -205,7 +205,7 @@ export type Pages = {
 	studio: {
 		canEdit: boolean;
 		p: Problem & { rev: number; revision: number };
-		d: Draft;
+		d: StudioDraft;
 		submissions: {
 			id: number;
 			state: string;
