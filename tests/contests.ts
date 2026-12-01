@@ -159,7 +159,7 @@ try {
 	await admin.post("contests", contest, 400);
 	await admin.post("contests", { ...contest, externalOpen: "other" }, 400);
 	await admin.post("contests", { ...contest, externalOpen: "1", rated: "1" });
-	await admin.post("contests", { ...contest, name: "内部训练", problems: "1000", externalOpen: "0" });
+	await admin.post("contests", { ...contest, name: "内部训练", studioIds: "1", externalOpen: "0" });
 	assert.deepEqual(
 		(await guest.get("")).contests.map((c: { id: number }) => c.id),
 		[1],
@@ -358,7 +358,7 @@ try {
 	await admin.post("contests", {
 		...contest,
 		name: "重组后比赛",
-		problems: "1000",
+		studioIds: "1",
 		externalOpen: "1",
 		rated: "1",
 	});
@@ -448,7 +448,7 @@ try {
 		...contest,
 		name: "审批回归",
 		externalOpen: "0",
-		problems: "1000",
+		studioIds: "1",
 		moderated: "1",
 	});
 	const cid = Number(moderated.split("/").at(-1)),

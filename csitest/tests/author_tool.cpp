@@ -114,10 +114,10 @@ int main(int argc, char** argv) {
 			in.require(!weights.empty(), "missing weights");
 		});
 	}
-	return check(argc, argv, [&](auto&, auto& out, auto& answer) {
-		if (mode == "partial") {
+	if (mode == "partial") {
+		return check(argc, argv, [](auto&, auto& out, auto&) {
 			return decision::points(out.integer("score", 0, 100) * 0.25, "credit");
-		}
-		return compare(mode, out, answer);
-	});
+		});
+	}
+	return check_builtin(argc, argv, mode);
 }

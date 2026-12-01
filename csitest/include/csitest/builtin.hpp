@@ -1,7 +1,9 @@
 #pragma once
 
+#include "builtin_rules.hpp"
 #include "checker.hpp"
 #include <algorithm>
+#include <functional>
 
 namespace csitest {
 
@@ -31,94 +33,93 @@ inline std::string yes_no(input& in) {
 	return text;
 }
 
-template <class T> T numeric_token(input& in) {
-	auto text = in.token("integer", 64);
-	std::istringstream stream(text);
-	input parsed(stream);
-	try {
-		auto n = parsed.integer("integer", std::numeric_limits<T>::min(), std::numeric_limits<T>::max());
-		parsed.end();
-		return n;
-	} catch (const invalid_input&) {
-		in.require(false, "invalid integer token");
-		throw;
+inline decision mismatch(std::size_t index) {
+	return decision::wa("difference at item " + std::to_string(index));
+}
+
+inline decision compare_lines(input& output, input& answer, item_format format) {
+	for (std::size_t i = 1; !answer.at_end(); ++i) {
+		const auto expected = answer.line("answer");
+		if (expected.empty() && answer.at_end())
+			break;
+		if (output.at_end())
+			return mismatch(i);
+		const auto actual = output.line("output");
+		if (format == item_format::line ? expected != actual : !same_words(expected, actual))
+			return mismatch(i);
 	}
+	return decision::ac();
+}
+
+template <class T> T read_integer(input& in) {
+	return in.integer_token("integer", std::numeric_limits<T>::min(), std::numeric_limits<T>::max());
+}
+
+inline std::vector<long long> sorted_integers(input& in) {
+	std::vector<long long> values;
+	while (more(in))
+		values.push_back(read_integer<long long>(in));
+	std::sort(values.begin(), values.end());
+	return values;
+}
+
+template <class Read, class Equal = std::equal_to<>>
+decision compare_tokens(const builtin_rule& rule, input& output, input& answer, Read read, Equal equal = {}) {
+	const bool missing_is_pe = rule.single || rule.format == item_format::real;
+	for (std::size_t i = 1; rule.single || more(answer); ++i) {
+		answer.skip_whitespace();
+		if (!more(output))
+			return missing_is_pe ? decision::pe("missing output") : mismatch(i);
+		const auto expected = read(answer);
+		if (!equal(expected, read(output)))
+			return mismatch(i);
+		if (rule.single)
+			return more(answer) ? decision::fail("extra tokens in answer") : decision::ac();
+	}
+	// For real sequences, check() classifies trailing non-whitespace as PE.
+	if (rule.format != item_format::real && more(output))
+		return decision::wa("extra output tokens");
+	return decision::ac();
 }
 } // namespace detail
 
 inline decision compare(std::string_view kind, input& output, input& answer) {
-	using detail::more;
-	const auto mismatch = [](std::size_t i) {
-		return decision::wa("difference at item " + std::to_string(i));
-	};
-	if (kind == "lcmp" || kind == "fcmp") {
-		for (std::size_t i = 1; !answer.at_end(); ++i) {
-			auto expected = answer.line("answer");
-			if (expected.empty() && answer.at_end())
-				break;
-			if (output.at_end())
-				return mismatch(i);
-			auto actual = output.line("output");
-			if (kind == "fcmp" ? expected != actual : !detail::same_words(expected, actual))
-				return mismatch(i);
-		}
-		return decision::ac();
+	using namespace detail;
+	const auto* rule = find_builtin(kind);
+	if (!rule)
+		return decision::fail("unknown comparison");
+
+	switch (rule->format) {
+	case item_format::line:
+	case item_format::line_words:
+		return compare_lines(output, answer, rule->format);
+	case item_format::integer_multiset: {
+		const auto expected = sorted_integers(answer);
+		return expected == sorted_integers(output) ? decision::ac() : decision::wa("different integer multisets");
 	}
-	if (kind == "uncmp") {
-		auto numbers = [](input& stream) {
-			std::vector<long long> values;
-			while (more(stream))
-				values.push_back(detail::numeric_token<long long>(stream));
-			std::sort(values.begin(), values.end());
-			return values;
-		};
-		const auto expected = numbers(answer);
-		return expected == numbers(output) ? decision::ac()
-										   : decision::wa("different integer multisets");
+	case item_format::word:
+		return compare_tokens(*rule, output, answer, [](input& in) { return in.token("word"); });
+	case item_format::yes_no:
+		return compare_tokens(*rule, output, answer, yes_no);
+	case item_format::int32:
+		return compare_tokens(*rule, output, answer, read_integer<int>);
+	case item_format::int64:
+		return compare_tokens(*rule, output, answer, read_integer<long long>);
+	case item_format::real:
+		return compare_tokens(*rule, output, answer, [](input& in) {
+			constexpr auto bound = std::numeric_limits<double>::max();
+			return in.real("real", -bound, bound);
+		}, [&](double expected, double actual) {
+			return std::abs(actual - expected) <= (rule->tolerance + 1e-15) * std::max(1.0, std::abs(expected));
+		});
 	}
-	const bool single = kind == "icmp" || kind == "yesno" || kind == "dcmp";
-	const bool floating = kind == "dcmp" || kind == "rcmp4" || kind == "rcmp6" || kind == "rcmp9";
-	for (std::size_t i = 1; (single && i == 1) || more(answer); ++i) {
-		answer.skip_whitespace();
-		if (!more(output)) {
-			if (single || floating)
-				return decision::pe("missing output");
-			return mismatch(i);
-		}
-		bool equal;
-		if (kind == "wcmp") {
-			const auto expected = answer.token("answer");
-			equal = output.token("output") == expected;
-		} else if (kind == "nyesno" || kind == "yesno") {
-			const auto expected = detail::yes_no(answer);
-			equal = detail::yes_no(output) == expected;
-		} else if (kind == "icmp" || kind == "ncmp") {
-			if (kind == "icmp") {
-				const auto expected = detail::numeric_token<int>(answer);
-				equal = detail::numeric_token<int>(output) == expected;
-			} else {
-				const auto expected = detail::numeric_token<long long>(answer);
-				equal = detail::numeric_token<long long>(output) == expected;
-			}
-		} else if (floating) {
-			const auto bound = std::numeric_limits<double>::max();
-			const auto expected = answer.real("answer", -bound, bound);
-			const auto actual = output.real("output", -bound, bound);
-			const double tolerance = kind == "rcmp4" ? 1e-4 : kind == "rcmp9" ? 1e-9 : 1e-6;
-			equal =
-				std::abs(actual - expected) <= (tolerance + 1e-15) * std::max(1.0, std::abs(expected));
-		} else
-			return decision::fail("unknown comparison");
-		if (!equal)
-			return mismatch(i);
-		if (single)
-			break;
-	}
-	if (single && more(answer))
-		return decision::fail("extra tokens in answer");
-	if (!single && !floating && more(output))
-		return decision::wa("extra output tokens");
-	return decision::ac();
+	return decision::fail("unknown comparison");
+}
+
+inline int check_builtin(int argc, char** argv, std::string_view kind) {
+	return check(argc, argv, [&](input&, input& output, input& answer) {
+		return compare(kind, output, answer);
+	});
 }
 
 } // namespace csitest

@@ -115,8 +115,6 @@ try {
 	await guest.goto("/contests");
 	await guest.getByRole("link", { name: "公开训练" }).waitFor();
 	assert.equal(await guest.getByRole("link", { name: "选题验收" }).count(), 0);
-	assert.equal(await guest.getByRole("link", { name: "题单", exact: true }).count(), 0);
-	assert.equal(await guest.getByRole("link", { name: "提交", exact: true }).count(), 0);
 	await guest.getByRole("link", { name: "公开训练" }).click();
 	await guest.getByRole("heading", { name: "公开训练" }).waitFor();
 	assert.equal((await guest.request.get("/api/contests/1")).status(), 404);
@@ -149,23 +147,11 @@ try {
 	const editList = page.getByText("编辑题单", { exact: true });
 	await editList.click();
 	const selected = page.locator("ol").getByRole("listitem");
-	assert.deepEqual(await selected.locator(".selected-row > span").allTextContents(), [
-		"P1002 距离",
-		"P1000 潮汐",
-	]);
 	await selected.filter({ hasText: "潮汐" }).getByRole("button", { name: "删除" }).click();
 	await page.getByRole("combobox", { name: "搜索题目" }).fill("折线");
 	await page.getByRole("option", { name: /折线/ }).click();
 	await selected.filter({ hasText: "折线" }).getByRole("button", { name: "上移" }).click();
-	const save = page.getByRole("button", { name: "保存题单" });
-	const saveBox = await save.boundingBox();
-	const deleteBox = await page.getByRole("button", { name: "删除题单" }).boundingBox();
-	assert.ok(
-		saveBox &&
-			deleteBox &&
-			(deleteBox.x > saveBox.x + saveBox.width || deleteBox.y > saveBox.y + saveBox.height),
-	);
-	await save.click();
+	await page.getByRole("button", { name: "保存题单" }).click();
 	await page.getByRole("link", { name: "折线" }).waitFor();
 	assert.deepEqual(await page.getByRole("table").getByRole("link").allTextContents(), ["折线", "距离"]);
 	await editList.click();

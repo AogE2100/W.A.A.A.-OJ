@@ -250,6 +250,16 @@ public:
 		return value;
 	}
 
+	// A checker reads a whole numeric field. integer() also supports adjacent literals.
+	template <std::integral T>
+	T integer_token(std::string_view name, T low, T high) {
+		const auto start = column_;
+		const auto value = integer(name, low, high);
+		if (!at_end() && !whitespace(peek()))
+			fail(name, "invalid integer token", start);
+		return value;
+	}
+
 	void space() {
 		if (peek() != ' ')
 			fail({}, "expected one space", column_);

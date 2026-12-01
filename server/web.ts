@@ -1140,6 +1140,12 @@ routes.get("/jobs/:jid", (req, res) => {
 	)
 		reject("只能查看自己的提交", 403);
 	const { result, ...job } = j;
+	if (j.kind === "verify")
+		job.revision = one(
+			"SELECT count(*) AS n FROM jobs WHERE problem=? AND kind='verify' AND id<=?",
+			j.problem,
+			j.id,
+		)!.n;
 	const raw = JSON.parse(String(result ?? "{}"));
 	delete raw.markupAttempt;
 	const judgement = one("SELECT id FROM judgements WHERE submission_id=? AND current=1", j.id);

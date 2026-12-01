@@ -30,4 +30,13 @@ cmake --build build
 (cd build && ctest --output-on-failure)
 ```
 
+12 种内置 checker 共用命令行程序 `csitest-check`。第一个参数为规则名，随后依次传入题目输入、选手输出、标准答案和可选的报告文件。例如，`ncmp` 按顺序比较 64 位整数，`rcmp6` 按 1e-6 的绝对或相对误差比较浮点数序列。
+
+```sh
+./build/csitest-check ncmp input.txt output.txt answer.txt report.txt
+./build/csitest-check rcmp6 input.txt output.txt answer.txt
+```
+
+修改某个规则的比较类型、数量或精度时，见[规则表](include/csitest/builtin_rules.hpp)。逐行、逐项和无序比较的实现见[比较算法](include/csitest/builtin.hpp)。
+
 同目录还提供生成器、答案检查器和交互器接口。参见 [用法、版本和与上游的行为对比](https://github.com/Siornya/W.A.A.A.-OJ/blob/main/docs/testlib-comparison.md)。

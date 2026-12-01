@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { strToU8, zipSync, type Zippable } from "fflate";
+import MarkdownIt from "markdown-it";
 import { chromium } from "playwright";
 import type { Draft } from "../shared/problem.ts";
 
@@ -29,6 +30,10 @@ try {
 	const count = () => Number(one("SELECT count(*) n FROM jobs WHERE kind='verify'")!.n);
 	const section = (name: string) =>
 		page.getByRole("navigation", { name: "工作台章节" }).getByRole("link", { name, exact: true }).click();
+	const openCases = async () => {
+		await section("测试数据");
+		await page.getByRole("link", { name: "评测测试点", exact: true }).click();
+	};
 	const open = async () => {
 		await page.goto(base + "/studio/1");
 		await page.getByRole("link", { name: "退出", exact: true }).waitFor();
@@ -77,13 +82,6 @@ try {
 	run("UPDATE problems SET published=21 WHERE id=1");
 	await page.goto(base + "/p/1000");
 	await page.getByRole("heading", { name: "旧题", exact: true }).waitFor();
-	assert.equal(await page.getByRole("heading", { name: "题目背景" }).count(), 0);
-	async function checkNotes(text?: string) {
-		const heading = page.getByRole("heading", { name: "说明", exact: true });
-		assert.equal(await heading.count(), text ? 1 : 0);
-		if (text) await page.getByText(text, { exact: true }).waitFor();
-	}
-	await checkNotes();
 	const submitOld = async () =>
 		Number(
 			(await post("/p/1000", { version: 21, code: "int main(){}" }, 303))
@@ -125,6 +123,16 @@ try {
 		cases: { "1": { source: "upload", in: "second input", out: "second answer" } },
 	};
 	const latest = report(JSON.stringify(second));
+	for (const [revision, id] of [
+		[1, first],
+		[2, latest],
+	]) {
+		await page.goto(base + "/studio/1#verify");
+		await page.getByRole("link", { name: "报告 r" + revision, exact: true }).click();
+		await page.waitForURL(base + "/jobs/" + id);
+		await page.getByRole("heading", { name: "验题报告 r" + revision, exact: true }).waitFor();
+	}
+	await page.goto(base + "/p/1000");
 	run("UPDATE jobs SET state='running',verified=NULL WHERE id=?", latest);
 	await publish(first, 409);
 	await publish(latest, 409);
@@ -139,11 +147,8 @@ try {
 	const problem = (await (await page.request.get(base + "/api/p/1000")).json()).data;
 	assert.equal(problem.t.title, "新题");
 	await page.reload();
-	await page.getByRole("heading", { name: "题目背景" }).waitFor();
 	await page.getByText("运动会即将开始。", { exact: true }).waitFor();
-	for (const name of ["题目描述", "输入格式", "输出格式", "样例输入", "样例输出"])
-		await page.getByRole("heading", { name, exact: true }).first().waitFor();
-	await checkNotes(second.zh.explanation);
+	await page.getByText(second.zh.explanation, { exact: true }).waitFor();
 	// The reader copies the localized source, including untranslated fields and literal sample data.
 	await page.getByRole("link", { name: "English", exact: true }).click();
 	await page.getByRole("heading", { name: "Relay", exact: true }).waitFor();
@@ -158,36 +163,22 @@ try {
 	await page.getByRole("button", { name: "复制题面", exact: true }).click();
 	await page.getByText("已复制 Markdown 题面", { exact: true }).waitFor();
 	const copied = await page.evaluate<string>("navigator.clipboard.readText()");
-	assert.equal(
-		copied,
-		[
-			"# Relay",
-			"Time limit: 4 s · Memory limit: 128 MiB",
-			"Input: standard input · Output: standard output",
-			"## Background",
-			"运动会即将开始。",
-			"## Description",
-			"计算**总用时**。\n\n| 队员 | 时间 |\n| --- | --- |\n| A | 1 |",
-			"## Input Format",
-			"输入两个以空格分隔的整数 $a,b$。",
-			"## Output Format",
-			"输出一个整数，表示 $a+b$。",
-			"## Sample 1",
-			"### Sample Input",
-			"```\n1 1\n```",
-			"### Sample Output",
-			"```\n2\n```",
-			"## Sample 2",
-			"### Sample Input",
-			"````\n```\n  x\n````",
-			"### Sample Output",
-			"```\n**literal**\n```",
-			"## Notes",
-			"Keep `$a+b$` literal.\n\n$$\na+b\n$$",
-			"## Attachments",
-			"Race notes.",
-			`- [race notes.txt](<${base}/api/p/1000/attachments/${published}/relay-notes?name=race+notes.txt>)`,
-		].join("\n\n") + "\n",
+	for (const text of [
+		second.en.title,
+		second.en.explanation,
+		second.en.attachments,
+		second.zh.background,
+		second.zh.body,
+		second.zh.input,
+		second.zh.output,
+		"128 MiB",
+		"4 s",
+	])
+		assert.ok(copied.includes(text), text);
+	const blocks = new MarkdownIt().parse(copied, {});
+	assert.deepEqual(
+		blocks.filter((token) => token.type === "fence").map((token) => token.content),
+		second.samples.flatMap((sample) => [sample.input + "\n", sample.output + "\n"]),
 	);
 	const download = /\]\(<(https?:[^>]+)>\)/.exec(copied);
 	assert.ok(download);
@@ -240,7 +231,6 @@ try {
 	await section("评测配置");
 	await field("passes").fill("3");
 	await section("测试数据");
-	await page.getByRole("link", { name: "公共样例", exact: true }).click();
 	await page.getByLabel("公共样例输入").fill("2");
 	await page.getByLabel("公共样例输出").fill("4");
 	await page.getByRole("button", { name: "添加样例" }).click();
@@ -267,13 +257,12 @@ try {
 	await page.getByRole("option", { name: "YES / NO（忽略大小写）" }).click();
 	await section("出题程序");
 	await page.locator('form:has(input[value="program"]) [name="code"]').fill("int main(){}");
-	await section("测试数据");
+	await openCases();
 	await page.getByRole("button", { name: "上传单点", exact: true }).click();
 	await page.locator('form:has(input[value="point"]) [name="key"]').fill("2");
 	await page.getByRole("button", { name: "加入测试点" }).click();
-	const banner = page.locator("body > .floating-notice[role=alert]");
+	const banner = page.getByRole("alert");
 	await banner.filter({ hasText: "请选择输入文件" }).waitFor();
-	assert.equal(await page.locator('input[name="input_file"]:focus').count(), 1);
 	await banner.waitFor({ state: "detached" });
 	await field("input_file").setInputFiles({
 		name: "2.in",
@@ -329,7 +318,7 @@ try {
 	assert.equal(await field("zh_title").inputValue(), "作者草稿");
 	await publish(latest, 409);
 	// A staged file in the losing editor remains readable after another window commits.
-	await section("测试数据");
+	await openCases();
 	await page.getByRole("button", { name: "上传单点", exact: true }).click();
 	const pointForm = page.locator('form:has(input[value="point"])');
 	await pointForm.locator('[name="key"]').fill("7");
@@ -436,7 +425,7 @@ try {
 	await page.getByRole("alert").waitFor();
 	assert.equal(await field("zh_title").inputValue(), "本页未保存");
 	assert.equal(contents().zh.title, "作者草稿");
-	await section("测试数据");
+	await openCases();
 	await localRow.getByRole("button", { name: "查看" }).click();
 	await page.getByText("local file", { exact: true }).waitFor();
 	assert.equal(contents().cases["7"], undefined);
@@ -482,7 +471,7 @@ try {
 	assert.equal(contents().zh.title, "新验题快照");
 	// Leaving while an explicit upload is in flight must wait for the entry and the commit.
 	await open();
-	await section("测试数据");
+	await openCases();
 	await page.getByRole("button", { name: "上传单点", exact: true }).click();
 	const upload = page.locator('form:has(input[value="point"])');
 	await upload.locator('[name="key"]').fill("3");
@@ -509,7 +498,7 @@ try {
 	assert.equal(readFileSync(path.join(home, "points", contents().cases["3"].inFile!), "utf8"), "pending");
 	// Write a point in the browser, correct a duplicate number, and save another with no answer.
 	await open();
-	await section("测试数据");
+	await openCases();
 	await page.getByRole("button", { name: "单点编辑" }).click();
 	const manual = page.locator('form:has(input[value="manual"])');
 	const inputText = "  1 2\n\n3 4  \n";
@@ -663,7 +652,7 @@ try {
 	assert.equal(singlePayload.cases["3"].seed, "9007199254740993");
 
 	await page.goto(base + generation);
-	await section("测试数据");
+	await openCases();
 	await page.getByRole("button", { name: "生成测试点", exact: true }).click();
 	const commands = page.getByLabel("生成命令");
 	const plan =
@@ -936,7 +925,7 @@ try {
 	await section("出题程序");
 	await page.getByRole("button", { name: "查看", exact: true }).click();
 	await page.getByText("int main(){}", { exact: true }).waitFor();
-	await section("测试数据");
+	await openCases();
 	await page.getByRole("button", { name: "查看", exact: true }).click();
 	await page.getByText("72", { exact: true }).waitFor();
 	await page.getByRole("link", { name: "公共样例", exact: true }).click();

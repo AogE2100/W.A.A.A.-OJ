@@ -657,6 +657,24 @@ legend:not(.sr-only) {
 .work-side .grid {
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 }
+.statement-form {
+	display: contents;
+}
+.statement-layout {
+	row-gap: 16px;
+}
+@media (min-width: 881px) {
+	.statement-layout {
+		grid-template-rows: auto 1fr;
+	}
+	.statement-editor {
+		grid-row: span 2;
+	}
+}
+.attachment-row {
+	justify-content: space-between;
+	overflow-wrap: anywhere;
+}
 .work-split h2 small {
 	color: var(--muted);
 	font: 14px var(--font-reading);
@@ -851,7 +869,7 @@ legend:not(.sr-only) {
 	column-gap: 1.25em;
 }
 .statement-header h1 {
-	margin: 0 0 16px;
+	margin: 0 0 0.5em;
 	font-size: 175%;
 	font-weight: 800;
 	line-height: 1.3;
@@ -865,6 +883,11 @@ legend:not(.sr-only) {
 	font-weight: bold;
 	letter-spacing: normal;
 	line-height: 21px;
+}
+.statement > section > h2 {
+	font-size: 1.25em;
+	font-weight: 800;
+	line-height: 1.35;
 }
 .statement-markdown {
 	overflow-x: auto;
@@ -916,18 +939,6 @@ legend:not(.sr-only) {
 	font: inherit;
 	font-weight: bold;
 	margin: 0;
-}
-.sample-label button {
-	min-height: 0;
-	border: 1px solid var(--control-border);
-	border-radius: 2px;
-	padding: 0 0.4em;
-	background: var(--paper);
-	color: light-dark(var(--dark-gray), var(--ivory));
-	font: 11px/1.4 var(--font-ui);
-}
-.sample-tests small:empty {
-	display: none;
 }
 .sample-content {
 	font: 0.9em/1.25 var(--font-code, Consolas, "Lucida Console", "Andale Mono", "Courier New", monospace);

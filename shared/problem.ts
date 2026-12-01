@@ -118,7 +118,6 @@ export interface Draft {
 		}
 	>;
 	authorToolchain?: "waaa-author-1";
-	authorLibrary?: "catsilicide-1";
 	policy?: string;
 	passes?: number;
 	submissionType?: "source" | "answers";

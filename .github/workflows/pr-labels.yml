@@ -1,0 +1,54 @@
+name: PR labels
+on:
+    pull_request_target:
+        types: [opened, reopened, edited]
+permissions:
+    pull-requests: write
+concurrency:
+    group: pr-labels-${{ github.event.pull_request.number }}
+    cancel-in-progress: false
+jobs:
+    label:
+        runs-on: ubuntu-24.04
+        steps:
+            - uses: actions/github-script@v9
+              with:
+                  script: |
+                      const repo = context.repo;
+                      const number = context.issue.number;
+                      const { data: pr } = await github.rest.pulls.get({ ...repo, pull_number: number });
+                      const types = ['feat', 'fix', 'ui', 'docs', 'test', 'ci', 'build', 'refactor', 'perf', 'style', 'chore', 'revert'];
+                      const scopes = new Map([
+                          ['W.A.A.A OJ OJ系统', 'scope: oj'],
+                          ['CatSilicide 评测系统', 'scope: catsilicide'],
+                          ['csitest 出题库', 'scope: csitest'],
+                      ]);
+                      const managed = new Set([...types.map(type => 'type: ' + type), ...scopes.values()]);
+                      const wanted = new Set();
+                      const type = /^(\w+)(?:\([^()]+\))?!?:\s+\S/.exec(pr.title.trim())?.[1];
+                      if (types.includes(type)) wanted.add('type: ' + type);
+                      const section = (pr.body || '').split(/^##[ \t]+/m).find(text => /^涉及范围[ \t]*\r?\n/.test(text));
+                      for (const line of (section || '').split(/\r?\n/)) {
+                          const item = /^(?:[-*+]\s+)?\[[xX]\]\s+(.+)$/.exec(line.trim());
+                          if (item && scopes.has(item[1])) wanted.add(scopes.get(item[1]));
+                      }
+
+                      const issues = github.rest.issues;
+                      const target = { ...repo, issue_number: number };
+                      const current = pr.labels.map(label => label.name);
+                      const missing = [...wanted].filter(name => !current.includes(name));
+                      if (missing.length) {
+                          const labels = await github.paginate(issues.listLabelsForRepo, { ...repo, per_page: 100 });
+                          for (const name of missing.filter(name => !labels.some(label => label.name === name))) {
+                              try {
+                                  await issues.createLabel({ ...repo, name, color: name.startsWith('type:') ? '1D76DB' : '5319E7' });
+                              } catch (error) {
+                                  // Another PR can create the same repository label concurrently.
+                                  if (!error.response?.data?.errors?.some(detail => detail.code === 'already_exists')) throw error;
+                              }
+                          }
+                          await issues.addLabels({ ...target, labels: missing });
+                      }
+                      for (const name of current.filter(name => managed.has(name) && !wanted.has(name))) {
+                          await issues.removeLabel({ ...target, name });
+                      }

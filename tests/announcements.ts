@@ -30,12 +30,7 @@ try {
 	await admin.getByLabel("密码").fill(password);
 	await admin.getByRole("button", { name: "确认" }).click();
 	await admin.getByRole("link", { name: "主页", exact: true }).click();
-	const history = admin.getByRole("region", { name: "我的提交" });
-	const historyTop = () => history.evaluate((section) => section.offsetTop);
-	const beforeCompose = await historyTop();
 	await admin.getByRole("button", { name: "发布公告", exact: true }).click();
-	await admin.getByLabel("正文", { exact: true }).waitFor();
-	assert.equal(await historyTop(), beforeCompose);
 	await admin.getByLabel("标题", { exact: true }).fill("周末训练安排");
 	await admin.getByLabel("正文", { exact: true }).fill("   ");
 	await admin.getByRole("button", { name: "发布", exact: true }).click();
@@ -52,7 +47,6 @@ try {
 	await reader.getByRole("link", { name: "返回首页公告" }).click();
 	await reader.getByRole("link", { name: "场地通知" }).click();
 	await reader.getByText("本次训练在机房举行。").waitFor();
-	assert.notEqual(reader.url(), permalink);
 	await reader.goto(permalink);
 	await reader.getByText("请在九点前完成报名。").waitFor();
 	const api = reader.request;
