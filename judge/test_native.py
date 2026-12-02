@@ -83,7 +83,7 @@ class JudgeTests(unittest.TestCase):
 		request = {
 			"mode": "batch", "language": "c", "time": 1, "memory": 64,
 			"source": self.write("g.c", '#include <stdio.h>\nint main(){int x;scanf("%d",&x);printf("%d",x);}'),
-			"checker": str(TESTLIB / "checkers/lcmp.cpp"), "testlib": str(TESTLIB / "testlib.h"),
+			"checker": self.builtin("lcmp"),
 			"cases": {k: {"input": self.write("g" + k + ".in", k), "answer": self.write("g" + k + ".ans", k)}
 				for k in ["1", "2"]},
 			"policy": self.write("policy.yaml",
