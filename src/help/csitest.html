@@ -57,20 +57,18 @@
 		如果是交互题，还要再准备一份<b>交互器</b>；如果是提交答案题，就不需要主标程和错误解。使用内置检查器时，不用另外上传检查器源码。普通题默认使用内置的
 		<code>lcmp</code>；如果需要特殊的比较方式，可以切换规则，也可以自己写检查器（见下一节）。
 	</p>
-	<p>在「出题程序」中上传文件时，记得为每份文件选择用途。生成测试点时会用程序名来引用程序，建议让程序名和文件名保持一致。下面的校验器以A+B为例：</p>
-	<p><code>
-	#include "csitest.hpp"
+	<p>在「出题程序」中上传文件时，记得为每份文件选择用途。生成测试点时会用程序名来引用程序，建议让程序名和文件名保持一致。下面的校验器以 A+B 题为例：</p>
+	<pre><code>#include "csitest.hpp"
 
-	int main() {
-	return csitest::validate([](csitest::input& in) {
-	constexpr int limit = 1'000'000'000;
-	in.integer("a", -limit, limit);
-	in.space();
-	in.integer("b", -limit, limit);
-	in.optional_newline();
+int main() {
+	return csitest::validate([](csitest::input&amp; in) {
+		constexpr int limit = 1'000'000'000;
+		in.integer("a", -limit, limit);
+		in.space();
+		in.integer("b", -limit, limit);
+		in.optional_newline();
 	});
-	}
-</code>。</p>
+}</code></pre>
 	<p>
 		输入符合要求时，校验器返回 0；不符合要求时，返回 1。如果需要接受 Windows 换行，在回调开头调用
 		<code>in.allow_crlf();</code>。
@@ -85,19 +83,16 @@
 		<li><b>自定义检查器</b>：内置规则不能满足需求时，可以自己写检查器，源码会随发布版本一起保存；</li>
 		<li><b>额外源文件</b>：如果程序需要额外的头文件，可以一起上传，编译时会和主文件放在一起使用。</li>
 	</ul>
-	<p>接下来的的生成器以A+B示例：</p>
-	<pre><code>
-	#include "csitest.hpp"
+	<p>下面是 A+B 题的生成器示例。最后一个参数是种子，生成的测试输入写到标准输出：</p>
+	<pre><code>#include "csitest.hpp"
 
-	int main(int argc, char** argv) {
-	return csitest::generate(argc, argv, [](auto& rng, auto args, auto& out) {
-	if (!args.empty())
-	throw std::invalid_argument("A+B takes only a seed");
-	out << rng.integer(-100, 100) << ' ' << rng.integer(-100, 100) << '\n';
+int main(int argc, char** argv) {
+	return csitest::generate(argc, argv, [](auto&amp; rng, auto args, auto&amp; out) {
+		if (!args.empty())
+			throw std::invalid_argument("A+B takes only a seed");
+		out << rng.integer(-100, 100) << ' ' << rng.integer(-100, 100) << '\n';
 	});
-	}
-	}
-</code></pre>
+}</code></pre>
 	<p>
 		如果需要自定义检查器，在「检查器」页上传源码即可。回调会收到题目输入、选手输出和标准答案，你需要返回一个
 		<code>csitest::decision</code>（<code>ac()</code>、<code>wa()</code>、<code>pe()</code>、<code>fail()</code>
