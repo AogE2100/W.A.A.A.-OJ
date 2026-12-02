@@ -181,7 +181,9 @@ try {
 	await outsider.post("lists", { ...form, team: outsideTeam }, 400);
 	await outsider.post("lists", form, "denied");
 
-	await admin.post("p/1000/access", { externalOpen: "1" }, 409);
+	await admin.post("p/1000/access", { externalOpen: "1", difficulty: "困难", tags: "数学" }, 409);
+	assert.equal((await admin.get("p/1000")).info.difficulty, null);
+	assert.deepEqual((await admin.get("p/1000")).info.tags, []);
 	assert.equal((await guest.get("contests/1")).problems.length, 0);
 	await member.post("contests/1/register", { team: 1 }, "denied");
 	assert.deepEqual(
@@ -309,7 +311,12 @@ try {
 	assert.equal(practiceResult.j.contest, undefined);
 	assert.ok(practiceResult.r.run.memoryKiB > 0 && practiceResult.r.run.cpuSeconds >= 0);
 	for (const actor of [author, outsider, guest])
-		await actor.post("p/1001/access", { externalOpen: "0" }, "denied");
+		await actor.post("p/1001/access", { externalOpen: "0", difficulty: "困难", tags: "数学" }, "denied");
+	await admin.post("p/1001/access", { externalOpen: "0", difficulty: "未知", tags: "数学" }, 400);
+	const protectedSettings = (await admin.get("p/1001")).info;
+	assert.equal(protectedSettings.difficulty, null);
+	assert.deepEqual(protectedSettings.tags, []);
+	assert.equal(protectedSettings.externalOpen, true);
 	const externalList = (
 		await outsider.post("lists", {
 			...form,

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ProblemNumber from "../components/ProblemNumber.vue";
 import { loginRequiredPath } from "../../shared/account.ts";
 import HomeAnnouncements from "../components/HomeAnnouncements.vue";
 import type { Pages } from "../types/page.ts";
@@ -200,9 +201,8 @@ const states: Record<string, string> = { queued: "排队中", running: "评测�
 				</header>
 				<ul v-if="problems.length" class="rows">
 					<li v-for="p in problems" :key="p.id" class="problem-row">
-						<span class="number">P{{ p.id }}</span
-						><a :href="'/p/' + p.id">{{ p.title || "P" + p.id }}</a>
-						<small v-if="p.difficulty">{{ p.difficulty }}</small>
+						<ProblemNumber class="number" :number="p.id" :difficulty="p.difficulty" />
+						<a :href="'/p/' + p.id">{{ p.title || "P" + p.id }}</a>
 					</li>
 				</ul>
 				<p v-else class="empty-note">暂无可练习的已发布题目。</p>
@@ -318,8 +318,10 @@ const states: Record<string, string> = { queued: "排队中", running: "评测�
 .rows a:hover {
 	text-decoration: underline;
 }
-.event-row,
 .problem-row {
+	grid-template-columns: max-content minmax(0, 1fr);
+}
+.event-row {
 	grid-template-columns: 5rem minmax(0, 1fr) auto;
 }
 .event-row time {

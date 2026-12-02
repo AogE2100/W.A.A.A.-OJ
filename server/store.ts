@@ -47,6 +47,14 @@ export const secret = tx(() => {
 			ALTER TABLE problems ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
 			UPDATE problems SET number=id WHERE published IS NOT NULL OR id IN (SELECT problem FROM contest_problems)`);
 	}
+	// DB MIGRATION：从已发布版本或未发布草稿继承难度和标签。
+	if (!one("SELECT 1 FROM pragma_table_info('problems') WHERE name='difficulty'"))
+		db.exec(`ALTER TABLE problems ADD COLUMN difficulty TEXT;
+			ALTER TABLE problems ADD COLUMN tags TEXT NOT NULL DEFAULT '';
+			UPDATE problems SET (difficulty,tags)=(
+				SELECT json_extract(source,'$.difficulty'),coalesce(json_extract(source,'$.tags'),'')
+				FROM (SELECT coalesce((SELECT data FROM versions WHERE id=problems.published),problems.draft) AS source)
+			)`);
 	// DB MIGRATION：删除题单后保留编号，旧链接始终指向已删除的题单。
 	if (!one("SELECT 1 FROM pragma_table_info('problem_lists') WHERE name='deleted'"))
 		db.exec(
@@ -113,7 +121,6 @@ export const blank = (): Draft => ({
 	default: "zh",
 	zh: {},
 	en: {},
-	tags: "",
 	samples: [],
 	time: 2,
 	memory: 128,

@@ -185,7 +185,7 @@ teamsLists.get("/lists/:lid", (req, res) => {
 	const uid = logged(res);
 	const { list, canEdit, canChangeVisibility } = listAccess(res, Number(req.params.lid));
 	const problems = all(
-		`SELECT p.number AS id,${versionTitle} AS title,
+		`SELECT p.number AS id,${versionTitle} AS title,p.difficulty,
 		exists(SELECT 1 FROM jobs j WHERE j.problem=p.id AND j.user=? AND j.kind='submit' AND json_extract(j.result,'$.verdict')='AC') AS solved
 		FROM list_problems lp JOIN problems p ON p.id=lp.problem JOIN versions v ON v.id=p.published WHERE lp.list=? AND (?=0 OR p.external_open=1) ORDER BY lp.position`,
 		uid,

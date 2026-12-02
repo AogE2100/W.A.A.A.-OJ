@@ -8,7 +8,6 @@ import { computed, ref, watch, watchEffect } from "vue";
 import type { Pages } from "../types/page.ts";
 import {
 	builtinCheckers,
-	difficulties,
 	problemLanguages,
 	acceptedSourceExtensions,
 	sourceLanguage,
@@ -68,8 +67,6 @@ const { root, d, stage, trialReports, busy, dirty, submit, refreshAfterRender, e
 );
 const settings = ref({
 	default: props.d.default,
-	tags: props.d.tags,
-	difficulty: props.d.difficulty ?? "",
 	time: props.d.time,
 	memory: props.d.memory,
 	roles: props.d.roles ?? 1,
@@ -365,14 +362,6 @@ function reportStatus(report?: Pages["studio"]["reports"][number]) {
 							v-model="settings.default"
 							:options="availableLanguages.map((value) => ({ value, label: languages[value] }))"
 						/>
-						<AppSelect
-							label="难度"
-							:disabled="!canEdit"
-							name="difficulty"
-							v-model="settings.difficulty"
-							:options="[{ value: '', label: '未分级' }, ...difficulties]"
-						/>
-						<label>标签<input :readonly="!canEdit" name="tags" v-model="settings.tags" /></label>
 						<div class="grid">
 							<label
 								>时限（秒）<input
