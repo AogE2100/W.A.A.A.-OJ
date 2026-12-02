@@ -7,16 +7,30 @@ const files = import.meta.glob<string>("../help/*.html", {
 	query: "?raw",
 	import: "default",
 });
-const guides = Object.entries(files).map(([path, html]) => {
-	const id = path.slice(path.lastIndexOf("/") + 1, -".html".length);
-	const title = new DOMParser().parseFromString(html, "text/html").querySelector("h1")?.textContent?.trim();
-	return {
-		id,
-		title: title || id,
-		html,
-		href: id === "judging" ? "/help" : "/help?doc=" + encodeURIComponent(id),
-	};
-});
+// Reading order for the nav; unknown pages follow alphabetically.
+const readingOrder = ["judging", "csitest", "participation", "themes"];
+const guides = Object.entries(files)
+	.map(([path, html]) => {
+		const id = path.slice(path.lastIndexOf("/") + 1, -".html".length);
+		const title = new DOMParser()
+			.parseFromString(html, "text/html")
+			.querySelector("h1")
+			?.textContent?.trim();
+		return {
+			id,
+			title: title || id,
+			html,
+			href: id === "judging" ? "/help" : "/help?doc=" + encodeURIComponent(id),
+		};
+	})
+	.sort((left, right) => {
+		const a = readingOrder.indexOf(left.id);
+		const b = readingOrder.indexOf(right.id);
+		return (
+			(a < 0 ? readingOrder.length : a) - (b < 0 ? readingOrder.length : b) ||
+			left.title.localeCompare(right.title)
+		);
+	});
 const requested = new URLSearchParams(location.search).get("doc") ?? "judging";
 const guide = guides.find(({ id }) => id === requested);
 onMounted(() => {
