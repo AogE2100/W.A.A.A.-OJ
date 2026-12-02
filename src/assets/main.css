@@ -11,6 +11,7 @@
 }
 :root {
 	color-scheme: light dark;
+	tab-size: 4;
 	--charcoal: #1d1d1d;
 	--ivory: #f5eeda;
 	--band: light-dark(var(--charcoal), var(--ivory));
