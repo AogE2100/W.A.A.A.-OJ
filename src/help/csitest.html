@@ -1,0 +1,167 @@
+<article class="judge-guide" aria-labelledby="guide-title">
+	<h1 id="guide-title" class="section-bar">csitest 使用指南</h1>
+	<nav aria-label="文档目录">
+		<a href="#overview">功能说明</a>
+		<a href="#required">必要文件</a>
+		<a href="#optional">可选内容</a>
+		<a href="#workflow">操作流程</a>
+		<a href="#verify">验题与发布</a>
+		<a href="#faq">常见问题</a>
+	</nav>
+
+	<h2 id="overview">功能说明</h2>
+	<p>
+		csitest 是本站使用的 C++20 出题库，在程序里加上 <code>#include "csitest.hpp"</code> 就可以使用。出题时常用的下面四类程序，都可以用它来写：
+	</p>
+	<ul>
+		<li><b>输入校验器</b>：检查每个测试点的输入是否符合要求；</li>
+		<li><b>生成器</b>：根据你提供的参数和种子生成测试输入；</li>
+		<li><b>检查器</b>：对比选手输出和标准答案，判断是否正确，或给出得分；</li>
+		<li><b>交互器</b>：和选手程序实时交换消息。</li>
+	</ul>
+	<p>
+		你可以直接把源文件上传到「出题工作台」，验题时评测机会帮你编译并运行，本机不用安装编译器。每份程序负责一种用途，上传时选择对应的用途即可。如果想先在本地试跑，可以复制仓库中的
+		<code>csitest/include/</code> 目录，用 <code>c++ -std=c++20 -I csitest/include 源文件.cpp</code>
+		进行编译。
+	</p>
+
+	<h2 id="required">必要文件</h2>
+	<p>如果要出一道普通代码题，至少需要准备下面三类程序：</p>
+	<table>
+		<thead>
+			<tr>
+				<th>用途</th>
+				<th>作用</th>
+				<th>说明</th>
+			</tr>
+		</thead>
+		<tbody>
+			<tr>
+				<td>主标程</td>
+				<td>用来生成或核对标准答案</td>
+				<td>普通代码题至少准备一份</td>
+			</tr>
+			<tr>
+				<td>输入校验器</td>
+				<td>检查每个测试点的输入是否符合要求</td>
+				<td>普通代码题和提交答案题都需要</td>
+			</tr>
+			<tr>
+				<td>预期错误解</td>
+				<td>检查测试数据能否识别错误做法</td>
+				<td>至少准备一份预期结果为 WA、RE、TLE、PE 或 POINTS 的程序</td>
+			</tr>
+		</tbody>
+	</table>
+	<p>
+		如果是交互题，还要再准备一份<b>交互器</b>；如果是提交答案题，就不需要主标程和错误解。使用内置检查器时，不用另外上传检查器源码。普通题默认使用内置的
+		<code>lcmp</code>；如果需要特殊的比较方式，可以切换规则，也可以自己写检查器（见下一节）。
+	</p>
+	<p>在「出题程序」中上传文件时，记得为每份文件选择用途。生成测试点时会用程序名来引用程序，建议让程序名和文件名保持一致。下面的校验器以 A+B 题为例：</p>
+	<pre><code>#include "csitest.hpp"
+
+int main() {
+	return csitest::validate([](csitest::input&amp; in) {
+		constexpr int limit = 1'000'000'000;
+		in.integer("a", -limit, limit);
+		in.space();
+		in.integer("b", -limit, limit);
+		in.optional_newline();
+	});
+}</code></pre>
+	<p>
+		输入符合要求时，校验器返回 0；不符合要求时，返回 1。如果需要接受 Windows 换行，在回调开头调用
+		<code>in.allow_crlf();</code>。
+	</p>
+
+	<h2 id="optional">可选内容</h2>
+	<p>根据题目的需要，你还可以补充下面这些内容：</p>
+	<ul>
+		<li><b>生成器</b>：如果要使用「生成测试点」，就需要准备生成器，参数和种子通过生成命令传入；</li>
+		<li><b>其他正确解</b>：可以用不同语言或写法，确认其他正确做法也能通过；</li>
+		<li><b>更多错误解</b>：用来检查测试数据是否覆盖了边界情况、特殊性质和部分分；</li>
+		<li><b>自定义检查器</b>：内置规则不能满足需求时，可以自己写检查器，源码会随发布版本一起保存；</li>
+		<li><b>额外源文件</b>：参考解（主标程、其他正确解、错误解）可以连同头文件一起上传；校验器、生成器、交互器、自定义检查器只能上传单个源文件。</li>
+	</ul>
+	<p>下面是 A+B 题的生成器示例。最后一个参数是种子，生成的测试输入写到标准输出：</p>
+	<pre><code>#include "csitest.hpp"
+
+int main(int argc, char** argv) {
+	return csitest::generate(argc, argv, [](auto&amp; rng, auto args, auto&amp; out) {
+		if (!args.empty())
+			throw std::invalid_argument("A+B takes only a seed");
+		out << rng.integer(-100, 100) << ' ' << rng.integer(-100, 100) << '\n';
+	});
+}</code></pre>
+	<p>
+		如果需要自定义检查器，在「检查器」页上传源码即可。回调会收到题目输入、选手输出和标准答案，你需要返回一个
+		<code>csitest::decision</code>，例如 <code>csitest::decision::ac()</code>、
+		<code>csitest::decision::wa("答案不符")</code>、<code>csitest::decision::pe("格式不符")</code>、
+		<code>csitest::decision::fail("数据错误")</code>；计分题用
+		<code>csitest::decision::points(分数)</code>。
+	</p>
+
+	<h2 id="workflow">操作流程</h2>
+	<ol>
+		<li>
+			<b>新建草稿</b>：在侧栏依次点击「出题」→「新建题目」，填写「题面」中的标题、描述、输入输出格式和说明；时间限制和内存限制在「题面」→「题面配置」中设置；公开样例在「测试数据」→「公共样例」中添加。
+		</li>
+		<li><b>上传程序</b>：进入「出题程序」，上传准备好的源码，并为每份文件选择对应的用途。</li>
+		<li>
+			<b>准备测试数据</b>：进入「测试数据」，你可以编辑或上传单个测试点，也可以导入 ZIP 或生成测试点。生成命令每行写一条，格式是
+			<code>生成器 参数… 种子 &gt; 编号</code>，例如上面的 A+B 生成器只接受种子，就写
+			<code>gen 42 &gt; 1</code>；<code>$</code>
+			会选取当前最小的空闲编号，<code>[7, 8]</code> 可以一次收取多个编号对应的文件。每个测试点都必须有输入，标准答案可以先留空，交给主标程生成；如果是提交答案题且没有主标程，则每个测试点都必须填写标准答案，留空会导致验题失败。
+		</li>
+		<li>
+			<b>检查器与评分</b>：进入「检查器」，选择内置规则或上传自定义检查器。如果是计分题，需要在「评测配置」的 YAML 中填写
+			<code>scoring.groups</code>。
+		</li>
+	</ol>
+
+	<h2 id="verify">验题与发布</h2>
+	<p>
+		打开「验题与发布」，点击「验题」。评测机会先编译检查器和所有程序，再用校验器检查每个测试点的输入、补齐缺失的标准答案，然后运行主标程和参考解，最后根据检查器的结果评分。查看报告时，可以重点关注下面几项：
+	</p>
+	<ul>
+		<li><b>校验器</b>是否通过了所有测试点的输入检查；如果没有通过，报告会给出行号、列号和原因；</li>
+		<li><b>预期错误解</b>是否按预期得到 WA 或部分分；如果错误解也拿到了 AC，报告会提示测试数据覆盖不足；</li>
+		<li><b>主标程与正确解</b>是否都拿到了 AC；</li>
+		<li><b>覆盖概览</b>中可以查看字段上下界的覆盖情况，以及 <code>feature()</code> 首次命中的测试点；同一特征被多个点命中时只记录第一个。</li>
+	</ul>
+	<p>
+		修改草稿后，需要重新验题才能发布。如果只想检查某个测试点，可以点击该测试点所在行的「测试」，在这个点上运行全部参考解。验题通过后，点击「发布」即可。首次发布时，系统会从
+		P1000 开始分配题号，后续重新发布会沿用原题号。已经提交的作业和已锁题的比赛，会继续使用原来的题目快照。
+	</p>
+
+	<h2 id="faq">常见问题</h2>
+	<dl>
+		<dt>校验器报错了，该怎么看？</dt>
+		<dd>
+			程序会在标准错误输出中给出行号、列号和字段名，例如 <code>line 3 column 5: value out of range</code>。你可以先按行号和列号找到对应的输入，再检查
+			<code>integer</code> / <code>real</code> 设置的范围，以及 <code>require</code> 中的条件。
+		</dd>
+		<dt>生成器的参数怎么传？</dt>
+		<dd>
+			工作台会按你写的顺序，把参数和种子传给生成器，最后一个参数是十进制种子。命名参数可以写成
+			<code>--n=10</code>、<code>--n 10</code> 或 <code>-n10</code>，用 <code>csitest::options</code>
+			来读取；<code>opt.finish()</code> 会帮你检查有没有拼错或多余的选项。
+		</dd>
+		<dt>自定义检查器应该返回什么？</dt>
+		<dd>
+			返回 <code>csitest::decision::ac()</code>、<code>csitest::decision::wa("答案不符")</code>、
+			<code>csitest::decision::pe("格式不符")</code>、<code>csitest::decision::fail("数据错误")</code> 或
+			<code>csitest::decision::points(分数)</code>。退出码会由 csitest 生成，不要直接用 <code>return 0/1</code> 来代替判定。
+		</dd>
+		<dt>交互器怎么知道有几个角色？</dt>
+		<dd>
+			读取环境变量 <code>WAAA_ROLES</code> 就能获取角色数量。角色 0 使用标准流，角色 <code>i</code> 的读写描述符分别是
+			<code>2i+1</code> 和 <code>2i+2</code>。
+		</dd>
+		<dt>怎么让校验器接受 Windows 换行？</dt>
+		<dd>
+			在校验器的回调开头调用 <code>in.allow_crlf();</code> 即可。这样一来，后续的 <code>newline()</code>、<code>optional_newline()</code>
+			和按行读取都会同时接受 LF 和 CRLF。
+		</dd>
+	</dl>
+</article>

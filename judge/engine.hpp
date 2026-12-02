@@ -7,4 +7,4 @@ nlohmann::json judge(const nlohmann::json& request, const std::filesystem::path&
 
 nlohmann::json evaluate_site_job(const std::string& kind, nlohmann::json draft,
 								 const nlohmann::json& payload, const std::filesystem::path& root,
-								 const std::filesystem::path& vendor, nlohmann::json& verified);
+								 nlohmann::json& verified);

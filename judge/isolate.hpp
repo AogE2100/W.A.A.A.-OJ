@@ -35,7 +35,6 @@ public:
 	fs::path work;
 	fs::path readonly_data;
 	bool observe_validator = false;
-	bool polygon_reports = false;
 	std::string testset;
 	std::string group;
 	Execution run(const std::vector<std::string>& command, Limits limits, const fs::path& input,

@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 BINARY = Path(sys.argv.pop(1)).resolve()
-TESTLIB = Path(__file__).resolve().parents[1] / "vendor" / "testlib"
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class JudgeTests(unittest.TestCase):
@@ -22,6 +22,10 @@ class JudgeTests(unittest.TestCase):
 		path = self.work / name
 		path.write_text(value)
 		return str(path)
+
+	def builtin(self, kind):
+		return self.write("checker.cpp", '#include "csitest/builtin.hpp"\n'
+			f'int main(int argc, char** argv) {{ return csitest::check_builtin(argc, argv, "{kind}"); }}')
 
 	def execute(self, request, expected_je=False):
 		root = self.work / "results"
@@ -49,8 +53,7 @@ class JudgeTests(unittest.TestCase):
 		request = {
 			"mode": "batch", "language": "cpp", "time": 1, "memory": 128,
 			"source": self.write("prog.cpp", '#include <iostream>\nint main(){std::cout << "yes";}'),
-			"checker": str(TESTLIB / "checkers" / "yesno.cpp"),
-			"testlib": str(TESTLIB / "testlib.h"),
+			"checker": self.builtin("yesno"),
 			"cases": {k: {"input": self.write(k + ".in", ""), "answer": self.write(k + ".ans", ans)}
 				for k, ans in [("c", "YES"), ("a", "YES"), ("b", "NO")]},
 		}
@@ -65,8 +68,8 @@ class JudgeTests(unittest.TestCase):
 	def test_numeric_order_and_contest_performance_override(self):
 		request = {
 			"mode": "batch", "language": "c", "time": 1, "memory": 64,
-			"source": self.write("s.c", "int main(){}"), "testlib": str(TESTLIB / "testlib.h"),
-			"checker": str(TESTLIB / "checkers/lcmp.cpp"), "caseOrder": ["2","10"],
+			"source": self.write("s.c", "int main(){}"),
+			"checker": self.builtin("lcmp"), "caseOrder": ["2","10"],
 			"cases": {k: {"input": self.write(k+".in",""), "answer": self.write(k+".ans","1")} for k in ["10","2"]},
 			"policy": self.write("policy.yaml","evaluation:\n    stop: first-failure\nfeedback:\n    showPerformance: true")
 		}
@@ -103,7 +106,7 @@ class JudgeTests(unittest.TestCase):
 		request = {
 			"mode": "batch", "language": "c", "time": 0.2, "memory": 64,
 			"source": self.write("s.c", '#include <stdio.h>\nint main(){if(getchar()==55){for(;;){}} puts("ok");}'),
-			"checker": str(TESTLIB / "checkers/lcmp.cpp"), "testlib": str(TESTLIB / "testlib.h"),
+			"checker": self.builtin("lcmp"),
 			"cases": {key: {"input": self.write(key + ".in", key), "answer": self.write(key + ".ans", "ok")}
 				for key in ["2", "7", "8"]},
 		}
@@ -121,11 +124,17 @@ class JudgeTests(unittest.TestCase):
 				(self.work / "results").rename(self.work / details)
 
 	def test_interactive(self):
-		interactor = '#include "testlib.h"\n#include <iostream>\nint main(int c,char**v){registerInteraction(c,v);std::cout<<inf.readInt()<<std::endl;tout<<ouf.readInt()<<std::endl;quitf(_ok,"done");}'
+		interactor = r'''#include "csitest.hpp"
+int main(int argc, char** argv) {
+	return csitest::interact(argc, argv, [](auto& input, auto& reply, auto& send, auto&, auto& trace) {
+		send << input.token("input") << std::endl;
+		trace << reply.integer("double", 0, 100);
+		return csitest::decision::ac();
+	});
+}'''
 		request = {"mode":"batch","language":"c","time":1,"memory":128,
 			"source":self.write("s.c",'#include <stdio.h>\nint main(){int x;if(scanf("%d",&x)==1)printf("%d",2*x);}'),
-			"interactor":self.write("i.cpp",interactor),"checker":str(TESTLIB/"checkers/lcmp.cpp"),
-			"testlib":str(TESTLIB/"testlib.h"),
+			"interactor":self.write("i.cpp",interactor),"checker":self.builtin("lcmp"),
 			"cases":{"1":{"input":self.write("i","21"),"answer":self.write("a","42")}}}
 		report = self.execute(request)
 		self.assertEqual(report["verdict"],"AC",report)
@@ -150,30 +159,29 @@ class JudgeTests(unittest.TestCase):
 	def test_answer_program(self):
 		request={"mode":"batch","answerProgram":True,"language":"c","time":1,"memory":64,
 			"source":self.write("s.c",'#include <stdio.h>\nint main(int c,char**v){puts(v[1]);}'),
-			"checker":str(TESTLIB/"checkers/lcmp.cpp"),"testlib":str(TESTLIB/"testlib.h"),
+			"checker":self.builtin("lcmp"),
 			"cases":{k:{"input":self.write(k+".in",""),"answer":self.write(k+".ans",k)} for k in ("A","B")}}
 		self.assertEqual(self.execute(request)["verdict"],"AC")
 
 	def test_communication(self):
-		manager = r"""#include "testlib.h"
-#include <unistd.h>
+		manager = r"""#include "csitest.hpp"
 #include <cstdio>
 int main(int argc, char** argv) {
-	registerInteraction(argc,argv);
-	std::cout << 6 << std::endl;
-	FILE* second = fdopen(4,"w");
-	fprintf(second,"8\n"); fflush(second);
-	int a = ouf.readInt();
-	FILE* reply = fdopen(3,"r");
-	int b;
-	if (fscanf(reply,"%d",&b)!=1) quitf(_fail,"role 1");
-	tout << a+b;
-	quitf(_ok,"received");
+	return csitest::interact(argc, argv, [](auto&, auto& reply, auto& send, auto&, auto& trace) {
+		send << 6 << std::endl;
+		FILE* second = fdopen(4, "w");
+		fprintf(second, "8\n"); fflush(second);
+		int a = reply.integer("first", 0, 100), b;
+		FILE* other = fdopen(3, "r");
+		if (fscanf(other, "%d", &b) != 1) return csitest::decision::fail("role 1");
+		trace << a + b;
+		return csitest::decision::ac();
+	});
 }"""
 		request = {"mode":"batch","roles":2,"language":"c","time":2,"memory":128,
 			"source":self.write("s.c",'#include <stdio.h>\nint main(int c,char**v){int x;scanf("%d",&x);printf("%d",x+v[1][0]-48);}'),
-			"interactor":self.write("manager.cpp",manager),"checker":str(TESTLIB/"checkers/lcmp.cpp"),
-			"testlib":str(TESTLIB/"testlib.h"),"cases":{"one":{"input":self.write("i",""),"answer":self.write("a","15")}}}
+			"interactor":self.write("manager.cpp",manager),"checker":self.builtin("lcmp"),
+			"cases":{"one":{"input":self.write("i",""),"answer":self.write("a","15")}}}
 		report = self.execute(request)
 		self.assertEqual(report["verdict"],"AC",report)
 		self.assertEqual(len(report["cases"][0]["roles"]),2)
@@ -181,7 +189,17 @@ int main(int argc, char** argv) {
 	def test_multiple_passes(self):
 		request = {"mode":"batch","passes":2,"language":"c","time":1,"memory":128,
 			"source":self.write("s.c",'#include <stdio.h>\nint main(int c,char**v){int x;scanf("%d",&x);printf("%d",x+v[1][0]-48);}'),
-			"checker":self.write("multi.cpp",'#include "testlib.h"\n#include <fstream>\nint main(int c,char**v){registerTestlibCmd(c,v);int x=ouf.readInt();if(x==5){std::ofstream("feedback/nextpass.in")<<x; quitf(_ok,"again");}quitf(x==ans.readInt()?_ok:_wa,"end");}'),"testlib":str(TESTLIB/"testlib.h"),
+			"checker":self.write("multi.cpp",r'''#include "csitest.hpp"
+int main(int argc, char** argv) {
+	return csitest::check(argc, argv, [](auto&, auto& out, auto& answer) {
+		int x = out.integer("value", 0, 100);
+		if (x == 5) {
+			std::ofstream("feedback/nextpass.in") << x;
+			return csitest::decision::ac();
+		}
+		return x == answer.integer("answer", 0, 100) ? csitest::decision::ac() : csitest::decision::wa("end");
+	});
+}'''),
 			"cases":{"1":{"input":self.write("i","4"),"answer":self.write("a","7")}}}
 		report = self.execute(request)
 		self.assertEqual(report["verdict"],"AC",report)
@@ -199,7 +217,8 @@ int main(int argc, char** argv) {
 			data[str(n)]={"input":str(f),"answer":self.write(f"answer{n}", "Z" if size else "E")}
 		request = {"mode":"batch","language":"c","time":1,"memory":64,
 			"source":self.write("main.c",'#include <stdio.h>\nint main(){int c=fseek(stdin,-1,SEEK_END)?EOF:getchar();putchar(c==EOF?69:c);}'),
-			"checker":str(TESTLIB/"checkers/lcmp.cpp"),"testlib":str(TESTLIB/"testlib.h"),"cases":data}
+			"checker":self.builtin("lcmp"),
+			"cases":data}
 		report = self.execute(request)
 		self.assertEqual(report["verdict"],"AC")
 		self.assertEqual(len(report["cases"]),200)
@@ -208,8 +227,11 @@ int main(int argc, char** argv) {
 		empty=self.write("empty","")
 		request={"mode":"batch","language":"c","time":0.1,"wall":0.6,"memory":64,
 			"source":self.write("main.c","int main(){}"),
-			"checker":self.write("fail.cpp",'#include "testlib.h"\nint main(int c,char**v){registerTestlibCmd(c,v);quitf(_fail,"bad data");}'),
-			"testlib":str(TESTLIB/"testlib.h"),"policy":str(Path(__file__).parent.resolve()/"presets/oi.yaml"),
+			"checker":self.write("fail.cpp",r'''#include "csitest.hpp"
+int main(int argc, char** argv) {
+	return csitest::check(argc, argv, [](auto&, auto&, auto&) { return csitest::decision::fail("bad data"); });
+}'''),
+			"policy":str(Path(__file__).parent.resolve()/"presets/oi.yaml"),
 			"cases":{"a":{"input":empty,"answer":empty}}}
 		report=self.execute(request,True)
 		self.assertEqual(report["verdict"],"JE")
@@ -229,8 +251,14 @@ int main(int argc, char** argv) {
 	def test_interactive_wait(self):
 		request={"mode":"batch","time":0.3,"wall":0.6,"memory":64,"language":"c",
 			"source":self.write("s.c",'#include <stdio.h>\nint main(){return getchar()==EOF;}'),
-			"interactor":self.write("i.cpp",'#include "testlib.h"\nint main(int c,char**v){registerInteraction(c,v);ouf.readInt();quitf(_ok,"end");}'),
-			"checker":str(TESTLIB/"checkers/lcmp.cpp"),"testlib":str(TESTLIB/"testlib.h"),
+			"interactor":self.write("i.cpp",r'''#include "csitest.hpp"
+int main(int argc, char** argv) {
+	return csitest::interact(argc, argv, [](auto&, auto& reply, auto&, auto&, auto&) {
+		reply.token("reply");
+		return csitest::decision::ac();
+	});
+}'''),
+			"checker":self.builtin("lcmp"),
 			"cases":{"a":{"input":self.write("i",""),"answer":self.write("a","")}}}
 		report=self.execute(request,True)
 		self.assertEqual(report["verdict"],"JE",report)
@@ -257,10 +285,7 @@ int main(int argc, char** argv) {
 					run_dir.rename(self.work/lang)
 
 	def test_independent_author_library(self):
-		# An empty vendor directory makes any accidental upstream dependency fail the test.
-		vendor = self.work / "empty-vendor"
-		vendor.mkdir()
-		sources = TESTLIB.parents[1] / "example/a-plus-b"
+		sources = ROOT / "example/a-plus-b"
 		draft = {
 			"default": "en", "en": {"title": "Sum", "body": "Print a+b."}, "time": 2, "memory": 128,
 			"cases": {"1": {"source": "generated", "generator": "gen", "args": [], "seed": "-7"}},
@@ -272,12 +297,12 @@ int main(int argc, char** argv) {
 			},
 		}
 		with sqlite3.connect(self.work / "oj.sqlite") as db:
-			db.executescript((TESTLIB.parents[1] / "server/schema.sql").read_text())
+			db.executescript((ROOT / "server/schema.sql").read_text())
 			def work(kind, payload, version=None):
 				job = db.execute("INSERT INTO jobs(kind,rev,payload,version) VALUES(?,1,?,?)",
 					(kind,json.dumps(payload),version)).lastrowid
 				db.commit()
-				subprocess.run([BINARY, "worker-once", self.work, vendor], check=True, timeout=180)
+				subprocess.run([BINARY, "worker-once", self.work], check=True, timeout=180)
 				result, verified = db.execute("SELECT result,verified FROM jobs WHERE id=?", (job,)).fetchone()
 				return job, json.loads(result), json.loads(verified) if verified else None
 
@@ -368,12 +393,12 @@ int main(int argc, char** argv) {
 			"main":{"role":"main","language":"c","code":'#include <stdio.h>\nint main(){int x;scanf("%d",&x);printf("%d",x);}'},
 			"wrong":{"role":"WA","language":"c","code":'int main(){return 0;}'}}}
 		with sqlite3.connect(self.work / "oj.sqlite") as db:
-			db.executescript((TESTLIB.parents[1] / "server/schema.sql").read_text())
+			db.executescript((ROOT / "server/schema.sql").read_text())
 			def work(kind, payload, version=None):
 				job = db.execute("INSERT INTO jobs(kind,rev,payload,version) VALUES(?,1,?,?)",
 					(kind,json.dumps(payload),version)).lastrowid
 				db.commit()
-				subprocess.run([BINARY,"worker-once",self.work,TESTLIB],check=True,timeout=90)
+				subprocess.run([BINARY,"worker-once",self.work],check=True,timeout=90)
 				raw, snap = db.execute("SELECT result,verified FROM jobs WHERE id=?", (job,)).fetchone()
 				attempt, = db.execute("SELECT directory FROM judge_materials WHERE job=?", (job,)).fetchone()
 				return job,json.loads(raw),json.loads(snap) if snap else None,self.work/"artifacts"/attempt
@@ -402,18 +427,20 @@ int main(int argc, char** argv) {
 	def test_testset_pinned_to_author_tools(self):
 		main = '#include <stdio.h>\n#include <stdlib.h>\nint main(){if(getenv("CATSILICIDE_TESTSET") || getenv("CATSILICIDE_GROUP"))return 9;char s[64];scanf("%63s",s);puts(s);}'
 		generator = '#include "csitest.hpp"\nint main(){std::cout << csitest::testset() << ":" << csitest::group() << std::endl;}'
-		validator = r'''#include "testlib.h"
-int main(int argc,char** argv) {
-	registerValidation(argc,argv);
-	auto token=inf.readToken(); inf.readEoln(); inf.readEof();
-	ensuref(token==validator.testset()+":"+validator.group() && token==getTestset()+":"+getGroup(),"unexpected dataset");
+		validator = r'''#include "csitest.hpp"
+int main() {
+	return csitest::validate([](auto& in) {
+		in.require(in.token("context") == std::string(csitest::testset()) + ":" + std::string(csitest::group()), "unexpected dataset");
+		in.newline();
+	});
 }'''
-		checker = r'''#include "testlib.h"
-int main(int argc,char** argv) {
-	registerTestlibCmd(argc,argv);
-	auto input=inf.readWord();
-	if (input!=checker.testset()+":"+checker.group() || input!=getTestset()+":"+getGroup()) quitf(_fail,"wrong checker context");
-	quitf(ouf.readWord()==ans.readWord()?_ok:_wa,"echo");
+		checker = r'''#include "csitest.hpp"
+int main(int argc, char** argv) {
+	return csitest::check(argc, argv, [](auto& input, auto& output, auto& answer) {
+		if (input.token("context") != std::string(csitest::testset()) + ":" + std::string(csitest::group()))
+			return csitest::decision::fail("wrong checker context");
+		return output.token("reply") == answer.token("answer") ? csitest::decision::ac() : csitest::decision::wa("echo");
+	});
 }'''
 		draft = {"default":"en","en":{"title":"Echo","body":"Echo the label."},"time":2,"memory":128,
 			"cases":{"1":{"source":"generated","generator":"gen","args":[],"seed":"42"}},
@@ -423,13 +450,13 @@ int main(int argc,char** argv) {
 			"main":{"role":"main","language":"c","code":main},
 			"wrong":{"role":"WA","language":"c","code":'#include <stdio.h>\nint main(){puts("wrong");}'}}}
 		with sqlite3.connect(self.work/"oj.sqlite") as db:
-			db.executescript((TESTLIB.parents[1]/"server/schema.sql").read_text())
+			db.executescript((ROOT/"server/schema.sql").read_text())
 			pid = db.execute("INSERT INTO problems(rev,draft) VALUES(1,?)",(json.dumps(draft),)).lastrowid
 			def work(kind,payload,version=None):
 				job = db.execute("INSERT INTO jobs(kind,problem,rev,payload,version) VALUES(?,?,1,?,?)",
 					(kind,pid,json.dumps(payload),version)).lastrowid
 				db.commit()
-				subprocess.run([BINARY,"worker-once",self.work,TESTLIB],check=True,timeout=90)
+				subprocess.run([BINARY,"worker-once",self.work],check=True,timeout=90)
 				result,snapshot = db.execute("SELECT result,verified FROM jobs WHERE id=?",(job,)).fetchone()
 				return job,json.loads(result),json.loads(snapshot) if snapshot else None
 			for invalid,detail in [
@@ -466,7 +493,7 @@ int main(int argc,char** argv) {
 		legacy = {"time": 2, "memory": 128, "authorToolchain":"waaa-author-1", "checker":{"kind":"icmp"},
 			"programs":{}, "cases":{"1":{"source":"manual","in":"","out":"7 note"}}}
 		with sqlite3.connect(self.work/"oj.sqlite") as db:
-			db.executescript((TESTLIB.parents[1]/"server/schema.sql").read_text())
+			db.executescript((ROOT/"server/schema.sql").read_text())
 			pid = db.execute("INSERT INTO problems(rev,draft) VALUES(1,'{}')").lastrowid
 			versions = []
 			for revision, snapshot in enumerate([legacy, {**legacy, "authorLibrary":"catsilicide-1"}], 1):
@@ -480,13 +507,13 @@ int main(int argc,char** argv) {
 				job = db.execute("INSERT INTO jobs(kind,problem,rev,payload,version) VALUES('submit',?,1,?,?)",
 					(pid,payload,version)).lastrowid
 				db.commit()
-				subprocess.run([BINARY,"worker-once",self.work,TESTLIB],check=True,timeout=90)
+				subprocess.run([BINARY,"worker-once",self.work],check=True,timeout=90)
 				result = json.loads(db.execute("SELECT result FROM jobs WHERE id=?",(job,)).fetchone()[0])
 				self.assertEqual(result.get("verdict"), "JE", result)
 				self.assertEqual(result["cases"][0]["checker"]["execution"]["exitCode"], 3, result)
 
 	def test_independent_interaction_and_scoring(self):
-		tool = (TESTLIB.parents[1]/"example/a-plus-b").resolve()
+		tool = (ROOT/"example/a-plus-b").resolve()
 		request = {"mode":"batch", "language":"c", "time":2, "memory":128,
 			"source":self.write("s.c",'#include <stdio.h>\nint main(){int a,b;scanf("%d%d",&a,&b);printf("%d\\n",a+b);fflush(stdout);}'),
 			"interactor":str(tool/"interactor.cpp"), "checker":str(tool/"checker.cpp"),
@@ -506,7 +533,7 @@ int main(int n,char** argv){
 		request.pop("interactor")
 		request["source"] = self.write("partial.c",'#include <stdio.h>\nint main(){puts("25");}')
 		request["checker"] = self.write("points.cpp", '#include "csitest.hpp"\nint main(int n,char** a){return csitest::check(n,a,[](auto&,auto& out,auto&){return csitest::decision::points(out.integer("score",0,100)/100.0);});}')
-		request["policy"] = str(TESTLIB.parents[1]/"judge/presets/oi.yaml")
+		request["policy"] = str(ROOT/"judge/presets/oi.yaml")
 		self.assertEqual(self.execute(request)["scoring"]["score"],25)
 
 	def test_multilingual_author_programs(self):
@@ -523,10 +550,10 @@ int main(int n,char** argv){
 			},
 		}
 		with sqlite3.connect(self.work / "oj.sqlite") as db:
-			db.executescript((TESTLIB.parents[1] / "server/schema.sql").read_text())
+			db.executescript((ROOT / "server/schema.sql").read_text())
 			db.execute("INSERT INTO jobs(kind,rev,payload) VALUES ('verify',1,?)", (json.dumps(draft),))
 			db.commit()
-			subprocess.run([BINARY, "worker-once", self.work, TESTLIB], check=True, timeout=150)
+			subprocess.run([BINARY, "worker-once", self.work], check=True, timeout=150)
 			report = json.loads(db.execute("SELECT result FROM jobs").fetchone()[0])
 			self.assertTrue(report.get("passed"), report)
 			verified = json.loads(db.execute("SELECT verified FROM jobs").fetchone()[0])
@@ -539,12 +566,12 @@ int main(int n,char** argv){
 			"time": 1, "memory": 128,
 		}
 		with sqlite3.connect(self.work / "oj.sqlite") as db:
-			db.executescript((TESTLIB.parents[1] / "server/schema.sql").read_text())
+			db.executescript((ROOT / "server/schema.sql").read_text())
 
 			def verify():
 				job = db.execute("INSERT INTO jobs(kind,rev,payload) VALUES('verify',1,?)", (json.dumps(draft),)).lastrowid
 				db.commit()
-				subprocess.run([BINARY, "worker-once", self.work, TESTLIB], check=True, timeout=90)
+				subprocess.run([BINARY, "worker-once", self.work], check=True, timeout=90)
 				return json.loads(db.execute("SELECT result FROM jobs WHERE id=?", (job,)).fetchone()[0])
 
 			first = verify()
@@ -581,15 +608,15 @@ int main(int n,char** argv){
 			"programs": {
 				"main": {"role": "main", "language": "c", "code": '#include <stdio.h>\nint main(){puts("2");}'},
 				"validator": {"role": "validator", "language": "cpp",
-					"code": (TESTLIB.parents[1] / "example/a-plus-b/validator.cpp").read_text()},
+					"code": (ROOT / "example/a-plus-b/validator.cpp").read_text()},
 				"wrong": {"role": "WA", "language": "c", "code": '#include <stdio.h>\nint main(){puts("0");}'},
 			},
 		}
 		with sqlite3.connect(self.work / "oj.sqlite") as db:
-			db.executescript((TESTLIB.parents[1] / "server/schema.sql").read_text())
+			db.executescript((ROOT / "server/schema.sql").read_text())
 			db.execute("INSERT INTO jobs(kind,rev,payload) VALUES('trial',1,?)", (json.dumps(draft),))
 			db.commit()
-			subprocess.run([BINARY, "worker-once", self.work, TESTLIB], check=True, timeout=90)
+			subprocess.run([BINARY, "worker-once", self.work], check=True, timeout=90)
 			report = json.loads(db.execute("SELECT result FROM jobs").fetchone()[0])
 			self.assertCountEqual([(r["point"], r["program"], r["actual"]) for r in report["rows"]],
 				[("2", "main", "AC"), ("2", "wrong", "WA")])
@@ -615,11 +642,11 @@ int main() {
 			"programs":{"validator":{"role":"validator","language":"cpp","code":validator},
 			"main":{"role":"main","language":"c","code":"int main(){}"}}}
 		with sqlite3.connect(self.work / "oj.sqlite") as db:
-			db.executescript((TESTLIB.parents[1] / "server/schema.sql").read_text())
+			db.executescript((ROOT / "server/schema.sql").read_text())
 			def trial(passed=True):
 				job = db.execute("INSERT INTO jobs(kind,rev,payload) VALUES('trial',1,?)",(json.dumps(draft),)).lastrowid
 				db.commit()
-				subprocess.run([BINARY,"worker-once",self.work,TESTLIB],check=True,timeout=90)
+				subprocess.run([BINARY,"worker-once",self.work],check=True,timeout=90)
 				report = json.loads(db.execute("SELECT result FROM jobs WHERE id=?", (job,)).fetchone()[0])
 				self.assertEqual(report.get("passed"),passed,report)
 				return report
@@ -641,73 +668,6 @@ int main(){std::ofstream("catsilicide-observations") << "catsilicide-observation
 			self.assertTrue(bad["partial"])
 			self.assertEqual(bad["markup"], [])
 
-	def test_polygon_overview_and_sparse_markup(self):
-		data = "2\n3\n!c3;\\wow\n1\nend\n"
-		source = r'''#include "testlib.h"
-int main(int argc, char** argv) {
-	registerValidation(argc, argv);
-	addFeature("slash");
-	addFeature("empty");
-	int n = inf.readInt(1, 2, "count");
-	inf.readEoln();
-	for (int i = 0; i < n; ++i) {
-		setTestCase(i ? 7 : 100001);
-		inf.readInt(1, 3, "value");
-		inf.readEoln();
-		auto line = inf.readLine();
-		if (line.find('\\') != std::string::npos) feature("slash");
-	}
-	inf.readEof();
-}'''
-		draft = {"default":"en", "en":{}, "trialPoint":"9", "time":2, "memory":128,
-			"cases":{"9":{"source":"manual","in":data}},
-			"programs":{"validator":{"role":"validator","language":"cpp","code":source},
-			"main":{"role":"main","language":"c","code":"int main(){}"}}}
-		with sqlite3.connect(self.work / "oj.sqlite") as db:
-			db.executescript((TESTLIB.parents[1] / "server/schema.sql").read_text())
-			def trial():
-				job = db.execute("INSERT INTO jobs(kind,rev,payload) VALUES('trial',1,?)",(json.dumps(draft),)).lastrowid
-				db.commit()
-				subprocess.run([BINARY,"worker-once",self.work,TESTLIB],check=True,timeout=90)
-				result = json.loads(db.execute("SELECT result FROM jobs WHERE id=?", (job,)).fetchone()[0])
-				self.assertTrue(result["passed"],result)
-				return result
-			result = trial()
-			stats = result["insights"]
-			self.assertFalse(stats["partial"],stats)
-			self.assertEqual(stats["bounds"],[
-				{"name":"count","low":"1","high":"2","lowHit":"","highHit":"9"},
-				{"name":"value","low":"1","high":"3","lowHit":"9","highHit":"9"}])
-			self.assertEqual(stats["features"],[{"name":"empty","hit":""},{"name":"slash","hit":"9"}])
-			self.assertEqual(stats["variables"],["count","value"])
-			self.assertEqual(stats["markup"],[{"point":"9","slot":1,"groups":2,"ids":[7,100001]}])
-			import struct
-			root = self.work / "artifacts" / result["markupAttempt"] / "case-1"
-			raw = (root / "input").read_bytes()
-			spans = struct.iter_unpack("<QQ",(root / "markup.idx").read_bytes())
-			self.assertEqual([raw[a:b] for a,b in spans],[b"1\nend\n",b"3\n!c3;\\wow\n"])
-			# Upstream truncates its serialized Markup at a NUL. Keep the valid Overview
-			# and never offer slices derived from an incomplete file.
-			draft["cases"]["9"]["in"] = data.replace("end","x\x00y")
-			stats = trial()["insights"]
-			self.assertTrue(stats["partial"])
-			self.assertEqual(stats["markup"],[])
-			self.assertEqual(stats["features"],[{"name":"empty","hit":""},{"name":"slash","hit":"9"}])
-			draft["programs"]["validator"]["code"] = source.replace("addFeature(\"slash\");",
-				'if (getenv("CATSILICIDE_POLYGON_REPORTS")) quitf(_fail,"diagnostic run failed"); addFeature("slash");')
-			stats = trial()["insights"]
-			self.assertTrue(stats["partial"])
-			self.assertEqual(stats["reported"],0)
-			# Escaping every '!' makes the upstream report larger than the normal 8 MiB stdout limit.
-			draft["programs"]["validator"]["code"] = source
-			line = "!" * (4 * 1024 * 1024 + 32)
-			draft["cases"]["9"]["in"] = "2\n3\n" + line + "\n1\nend\n"
-			result = trial()
-			self.assertFalse(result["insights"]["partial"],result)
-			root = self.work / "artifacts" / result["markupAttempt"] / "case-1"
-			start, end = struct.unpack_from("<QQ",(root / "markup.idx").read_bytes(),16)
-			self.assertEqual((root / "input").read_bytes()[start:end],("3\n"+line+"\n").encode())
-
 	def test_expected_wa_requires_a_wrong_answer(self):
 		draft = {
 			"default": "en", "en": {"title": "Echo", "body": "Echo."}, "time": 1, "memory": 64,
@@ -716,10 +676,16 @@ int main(int argc, char** argv) {
 				"main": {"role": "main", "language": "c", "code": '#include <stdio.h>\nint main(){puts("1");}'},
 				"validator": {"role": "validator", "language": "c", "code": "int main(){}"},
 			},
-			"checker": {"kind": "custom", "code": '#include "testlib.h"\nint main(int c,char**v){registerTestlibCmd(c,v); if(ouf.readInt()==2)quitf(_fail,"checker failure"); quitf(_ok,"ok");}'},
+			"checker": {"kind": "custom", "code": r'''#include "csitest.hpp"
+int main(int argc, char** argv) {
+	return csitest::check(argc, argv, [](auto&, auto& out, auto&) {
+		if (out.integer("value", 0, 2) == 2) return csitest::decision::fail("checker failure");
+		return csitest::decision::ac();
+	});
+}'''},
 		}
 		with sqlite3.connect(self.work/"oj.sqlite") as db:
-			db.executescript((TESTLIB.parents[1]/"server/schema.sql").read_text())
+			db.executescript((ROOT/"server/schema.sql").read_text())
 			for point, expected, source in [
 				("编译", "RE", "invalid"), ("1", "RE", "int main(){return 1;}"), ("1", "TLE", "int main(){for(;;){}}"),
 				("1", "JE", '#include <stdio.h>\nint main(){puts("2");}'),
@@ -729,7 +695,7 @@ int main(int argc, char** argv) {
 					draft["programs"]["wrong"] = {"role":"WA", "language":"c", "code":source}
 					job = db.execute("INSERT INTO jobs(kind,rev,payload) VALUES('verify',1,?)",(json.dumps(draft),)).lastrowid
 					db.commit()
-					subprocess.run([BINARY,"worker-once",self.work,TESTLIB],check=True,timeout=90)
+					subprocess.run([BINARY,"worker-once",self.work],check=True,timeout=90)
 					result,snapshot = db.execute("SELECT result,verified FROM jobs WHERE id=?",(job,)).fetchone()
 					report = json.loads(result)
 					self.assertFalse(report["passed"],report)
@@ -758,13 +724,13 @@ int main(int argc,char** argv) {
 			"policy":policy,"programs":{"main":{"role":"main","language":"c","code":echo},
 				"validator":{"role":"validator","language":"c","code":"int main(){}"}}}
 		with sqlite3.connect(self.work/"oj.sqlite") as db:
-			db.executescript((TESTLIB.parents[1]/"server/schema.sql").read_text())
+			db.executescript((ROOT/"server/schema.sql").read_text())
 			pid = db.execute("INSERT INTO problems(rev,draft) VALUES(1,'{}')").lastrowid
 			def work(kind,payload,version=None):
 				job = db.execute("INSERT INTO jobs(kind,problem,rev,payload,version) VALUES(?,?,1,?,?)",
 					(kind,pid,json.dumps(payload),version)).lastrowid
 				db.commit()
-				subprocess.run([BINARY,"worker-once",self.work,TESTLIB],check=True,timeout=90)
+				subprocess.run([BINARY,"worker-once",self.work],check=True,timeout=90)
 				result,snap = db.execute("SELECT result,verified FROM jobs WHERE id=?",(job,)).fetchone()
 				return job,json.loads(result),snap
 			one = '#include <stdio.h>\nint main(){puts("1");}'
@@ -797,12 +763,12 @@ int main(int argc,char** argv) {
 		point.parent.mkdir(parents=True)
 		point.write_text("pending input")
 		with sqlite3.connect(self.work / "oj.sqlite") as db:
-			db.executescript((TESTLIB.parents[1] / "server/schema.sql").read_text())
+			db.executescript((ROOT / "server/schema.sql").read_text())
 			draft = json.dumps({"cases": {"1": {"inFile": ref}}})
 			db.execute("INSERT INTO studio_stages VALUES('stage',1,1,1,?,unixepoch()+86400)", (draft,))
 			db.execute("INSERT INTO point_files(ref) VALUES(?)", (ref,))
 			db.commit()
-			command = [BINARY, "worker-once", self.work, TESTLIB]
+			command = [BINARY, "worker-once", self.work]
 			subprocess.run(command, check=True)
 			self.assertTrue(point.is_file())
 			db.execute("UPDATE studio_stages SET expires=0")
@@ -818,14 +784,14 @@ int main(int argc,char** argv) {
 		manifest = {"submissionType":"answers","authorToolchain":"waaa-author-1","programs":{},
 			"cases":{"one":{"source":"upload","in":"public","out":"42\n"}}}
 		with sqlite3.connect(self.work/"oj.sqlite") as db:
-			db.executescript((TESTLIB.parents[1]/"server/schema.sql").read_text())
+			db.executescript((ROOT/"server/schema.sql").read_text())
 			report = db.execute("INSERT INTO jobs(kind,problem,rev,payload,state,verified) VALUES('verify',1,1,?,'done',?)",(json.dumps(manifest),json.dumps(manifest))).lastrowid
 			db.execute("INSERT INTO versions(id,problem,rev,data,report) VALUES(1,1,1,?,?)",(json.dumps(manifest),report))
 			db.execute("INSERT INTO point_files(ref) VALUES(?)",(ref,))
 			db.execute("INSERT INTO jobs(kind,problem,rev,version,payload) VALUES('submit',1,1,1,?)",
 				(json.dumps({"answers":{"one":{"outFile":ref}}}),))
 			db.commit()
-			command = [BINARY,"worker-once",self.work,TESTLIB]
+			command = [BINARY,"worker-once",self.work]
 			env = dict(os.environ, OJ_RETENTION_DAYS="0")
 			subprocess.run(command,env=env,check=True)
 			result = json.loads(db.execute("SELECT result FROM jobs WHERE kind='submit'").fetchone()[0])
@@ -840,11 +806,11 @@ int main(int argc,char** argv) {
 
 	def test_worker(self):
 		db = sqlite3.connect(self.work/"oj.sqlite")
-		db.executescript((TESTLIB.parents[1]/"server/schema.sql").read_text())
+		db.executescript((ROOT/"server/schema.sql").read_text())
 		payload = json.dumps({"language":"c","source":'int main(){return 0;}','input':''})
 		db.execute("INSERT INTO jobs(kind,rev,payload) VALUES ('selftest',1,?)",(payload,))
 		db.commit()
-		subprocess.run([BINARY,"worker-once",self.work,TESTLIB],check=True,timeout=60)
+		subprocess.run([BINARY,"worker-once",self.work],check=True,timeout=60)
 		job = db.execute("SELECT state,result FROM jobs").fetchone()
 		self.assertEqual(job[0],"done")
 		self.assertEqual(json.loads(job[1])["verdict"],"OK")
@@ -857,11 +823,11 @@ int main(int argc,char** argv) {
 
 	def test_inline_selftest_worker(self):
 		with sqlite3.connect(self.work / "oj.sqlite") as db:
-			db.executescript((TESTLIB.parents[1] / "server/schema.sql").read_text())
+			db.executescript((ROOT / "server/schema.sql").read_text())
 			payload = {"language": "c", "source": "#include <stdio.h>\nint main(){int x;scanf(\"%d\",&x);printf(\"%d\",x*x);}", "input": "7"}
 			db.execute("INSERT INTO selftests(token,limits,payload,expires) VALUES('test','{}',?,unixepoch()+300)", (json.dumps(payload),))
 			db.commit()
-			subprocess.run([BINARY, "worker-once", self.work, TESTLIB], check=True, timeout=60)
+			subprocess.run([BINARY, "worker-once", self.work], check=True, timeout=60)
 			result, payload = db.execute("SELECT result,payload FROM selftests").fetchone()
 			result = json.loads(result)
 			self.assertEqual((result["verdict"], result["output"]), ("OK", "49"))
@@ -871,7 +837,7 @@ int main(int argc,char** argv) {
 
 	def test_contest_version_survives_cleanup(self):
 		with sqlite3.connect(self.work/"oj.sqlite") as db:
-			db.executescript((TESTLIB.parents[1]/"server/schema.sql").read_text())
+			db.executescript((ROOT/"server/schema.sql").read_text())
 			db.execute("INSERT INTO problems(id,rev,draft) VALUES(1,1,'{}')")
 			for rev in [1,2]:
 				report = db.execute("INSERT INTO jobs(kind,problem,rev,payload,state,verified) VALUES('verify',1,?,'{}','done','{}')",(rev,)).lastrowid
@@ -879,18 +845,18 @@ int main(int argc,char** argv) {
 			db.execute("INSERT INTO contests(id,name,starts_at) VALUES(1,'test',0)")
 			db.execute("INSERT INTO contest_problems(contest,problem,version,position) VALUES(1,1,1,0)")
 			db.commit()
-			subprocess.run([BINARY,"worker-once",self.work,TESTLIB],check=True,timeout=60)
+			subprocess.run([BINARY,"worker-once",self.work],check=True,timeout=60)
 			self.assertEqual(db.execute("SELECT id FROM versions").fetchall(), [(1,)])
 
 	def test_worker_refuses_unknown_database_before_recovery(self):
 		with sqlite3.connect(self.work / "oj.sqlite") as db:
-			db.executescript((TESTLIB.parents[1] / "server/schema.sql").read_text())
+			db.executescript((ROOT / "server/schema.sql").read_text())
 			db.execute("INSERT INTO jobs(kind,rev,payload,state) VALUES('selftest',1,'{}','running')")
 			for version in (0, 2):
 				with self.subTest(version=version):
 					db.execute(f"PRAGMA user_version={version}")
 					db.commit()
-					attempt = subprocess.run([BINARY, "worker-once", self.work, TESTLIB],
+					attempt = subprocess.run([BINARY, "worker-once", self.work],
 						capture_output=True, text=True, timeout=10)
 					self.assertNotEqual(attempt.returncode, 0)
 					diagnostic = json.loads(attempt.stdout)
@@ -901,12 +867,12 @@ int main(int argc,char** argv) {
 
 	def test_interruption_and_expiry(self):
 		db = sqlite3.connect(self.work/"oj.sqlite")
-		db.executescript((TESTLIB.parents[1]/"server/schema.sql").read_text())
+		db.executescript((ROOT/"server/schema.sql").read_text())
 		payload = json.dumps({"language":"c","source":"int main(){}","input":"private"})
 		db.execute("INSERT INTO jobs(kind,rev,payload,state) VALUES('selftest',1,?,'running')",(payload,))
 		created = db.execute("SELECT created FROM jobs").fetchone()[0]
 		db.commit()
-		command = [BINARY,"worker-once",self.work,TESTLIB]
+		command = [BINARY,"worker-once",self.work]
 		env = dict(os.environ,OJ_RETENTION_DAYS="0")
 		subprocess.run(command,check=True,env=env)
 		rows = db.execute("SELECT current,json_extract(result,'$.verdict') FROM judgements ORDER BY id").fetchall()
@@ -932,8 +898,13 @@ int main(int argc,char** argv) {
 		request = {
 			"mode": "batch", "language": "c", "time": 1, "memory": 128,
 			"source": self.write("prog.c", "int main() {}"),
-			"checker": self.write("chk.cpp", '#include "testlib.h"\nint main(int argc,char** argv){registerTestlibCmd(argc,argv); quitp(inf.readInt()/10.0); }'),
-			"testlib": str(TESTLIB / "testlib.h"),
+			"checker": self.write("chk.cpp", r'''#include "csitest.hpp"
+int main(int argc, char** argv) {
+	return csitest::check(argc, argv, [](auto& in, auto&, auto&) {
+		return csitest::decision::points(in.integer("tenths", 0, 10) / 10.0);
+	});
+}'''),
+
 			"policy": str(Path(__file__).parent.resolve() / "presets/oi.yaml"),
 			"cases": {k: {"input": self.write(k+".in", n), "answer": self.write(k+".ans", "")}
 				for k,n in [("a","5"),("b","10")]},

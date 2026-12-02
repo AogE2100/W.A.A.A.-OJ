@@ -192,15 +192,17 @@ try {
 	await draft("program", {
 		role: "validator",
 		source_name: "validator.cpp",
-		code: `#include "testlib.h"
+		code: `#include "csitest.hpp"
 int main(int argc, char** argv) {
-	registerValidation(argc, argv);
-	setTestCase(123456);
-	ensuref(argc == 3 && std::string(argv[1]) == "--group" && argv[2] == validator.group(), "group argument");
-	ensuref(validator.group() == "small" || validator.group() == "large", "missing group");
-	inf.readInt(validator.group() == "small" ? 0 : 17, validator.group() == "small" ? 10 : 20, "n");
-	inf.readEoln();
-	inf.readEof();
+	return csitest::validate([&](auto& in) {
+		auto group = csitest::group();
+		in.require(argc == 3 && std::string_view(argv[1]) == "--group" && argv[2] == group, "group argument");
+		in.require(group == "small" || group == "large", "missing group");
+		in.test_case([&](auto& row) {
+			row.integer("n", group == "small" ? 0 : 17, group == "small" ? 10 : 20);
+			row.newline();
+		});
+	});
 }`,
 	});
 	const original = (await author.view(studio, "studio")).d;
@@ -221,15 +223,15 @@ int main(int argc, char** argv) {
 		),
 	);
 	await setGroup("large");
-	const polygonTrial = await draft("trial", { point: "1" });
-	const polygon = await report(author, polygonTrial);
-	assert.equal(polygon.passed, true, JSON.stringify(polygon));
-	assert.deepEqual(polygon.insights?.bounds, [
+	const groupTrial = await draft("trial", { point: "1" });
+	const groupedTrialResult = await report(author, groupTrial);
+	assert.equal(groupedTrialResult.passed, true, JSON.stringify(groupedTrialResult));
+	assert.deepEqual(groupedTrialResult.insights?.bounds, [
 		{ name: "n", low: "17", high: "20", lowHit: "1", highHit: "" },
 	]);
-	assert.equal(await author.get(polygonTrial + "/markup/1/123456"), example("positive.in"));
-	await author.get(polygonTrial + "/markup/1/1", 404);
-	await player.get(polygonTrial + "/markup/1/123456", "denied");
+	assert.equal(await author.get(groupTrial + "/markup/1/1"), example("positive.in"));
+	await author.get(groupTrial + "/markup/1/2", 404);
+	await player.get(groupTrial + "/markup/1/1", "denied");
 	const groupPolicy = (second: string) =>
 		`evaluation: {stop: first-failure, groups: {large: [1], ${second}: [3]}}`;
 	await draft("evaluation", { ...languages, policy: groupPolicy("small") });
@@ -257,7 +259,7 @@ int main(int argc, char** argv) {
 	for (const key of ["small-17", "large-17"]) await draft("delete_tool_test", { key });
 	await draft("program", { role: "validator", key: "validator" }, { cpp: "validator.cpp" });
 	await draft("evaluation", { ...languages, policy: original.policy! });
-	console.log("PASS 同一输入按 YAML 子任务约束校验、原版 testlib 覆盖概览与 Markup 下载权限");
+	console.log("PASS 同一输入按 YAML 子任务约束校验、csitest 覆盖概览与 Markup 下载权限");
 	const invalid = await draft("verify");
 	const rejected = await report(author, invalid);
 	assert(
@@ -296,15 +298,14 @@ int main(int argc, char** argv) {
 		role: "generator",
 		key: "paired",
 		filename: "paired.cpp",
-		code: `#include "testlib.h"
-int main(int argc,char** argv) {
-	registerGen(argc,argv,1);
-	if (std::string(argv[argc-1]) != "9223372036854775807") return 1;
-	int value = 20;
-	for (int i = 1; i <= std::atoi(argv[1]); ++i) {
-		startTest(i);
-		std::printf("%d\\n", ++value);
-	}
+		code: `#include "csitest.hpp"
+int main(int argc, char** argv) {
+	if (argc != 3 || std::string_view(argv[2]) != "9223372036854775807") return 1;
+	return csitest::generate(argc, argv, [](auto&, auto args, auto&) {
+		int count = std::stoi(std::string(args[0]));
+		for (int i = 1; i <= count; ++i)
+			csitest::write_test(i, [i](auto& out) { out << 20 + i << std::endl; });
+	});
 }`,
 	});
 	await draft("generate_script", { script: "paired 1 9223372036854775807 > [6, 4]" });
@@ -398,7 +399,7 @@ int main(int argc,char** argv) {
 		["6"],
 	);
 	assert.equal(await author.get(pass + "/markup/4/1"), "22\n");
-	console.log("PASS 上游 startTest 单次生成、拒发缺失文件、修正后发布，正式提交命中冻结的第 6 点");
+	console.log("PASS csitest 单次生成多个文件、拒发缺失文件、修正后发布，正式提交命中冻结的第 6 点");
 	await draft("publish", { report: pass.split("/").pop()! }, {}, 409);
 	assert.equal((await player.view("/p/1000", "problem")).t.title, statement.zh_title);
 	assert.equal(await author.get(pass + "/markup/2/1"), "0\n");
@@ -420,12 +421,16 @@ int main(int argc,char** argv) {
 	});
 	await draft("checker", {
 		checker: "custom",
-		code: `#include "testlib.h"
-int main(int argc, char **argv) {
-	registerTestlibCmd(argc, argv);
-	auto word = ouf.readWord();
-	if (word == "square") word = ouf.readWord();
-	quitf(word == ans.readWord() ? _ok : _wa, "square checker");
+		code: `#include "csitest.hpp"
+int main(int argc, char** argv) {
+	return csitest::check(argc, argv, [](auto&, auto& output, auto& answer) {
+		auto word = output.token("value");
+		if (word == "square") {
+			output.skip_whitespace();
+			word = output.token("value");
+		}
+		return word == answer.token("answer") ? csitest::decision::ac() : csitest::decision::wa("square checker");
+	});
 }`,
 	});
 	const second = await draft("verify");
@@ -532,13 +537,27 @@ int main(int argc, char **argv) {
 	await draft("program", {
 		role: "interactor",
 		source_name: "solution.cpp",
-		code: `#include "testlib.h"
-int main(int c,char**v){registerInteraction(c,v);if(getTestset()!="qualifier")quitf(_fail,"unexpected testset");std::cout<<inf.readInt()<<std::endl;tout<<ouf.readLong()<<std::endl;quitf(_ok,"received");}`,
+		code: `#include "csitest.hpp"
+int main(int argc, char** argv) {
+	return csitest::interact(argc, argv, [](auto& in, auto& reply, auto& send, auto&, auto& record) {
+		if (csitest::testset() != "qualifier") return csitest::decision::fail("unexpected testset");
+		send << in.token("input") << std::endl;
+		record << reply.token("reply") << std::endl;
+		return csitest::decision::ac();
+	});
+}`,
 	});
 	await draft("checker", {
 		checker: "custom",
-		code: `#include "testlib.h"
-int main(int c,char**v){registerTestlibCmd(c,v);long long x=ouf.readLong();if(x==-1)quitp(0.5);quitf(x==ans.readLong()?_ok:_wa,"square");}`,
+		code: `#include "csitest.hpp"
+int main(int argc, char** argv) {
+	return csitest::check(argc, argv, [](auto&, auto& output, auto& answer) {
+		auto x = output.integer_token("value", INT64_MIN, INT64_MAX);
+		if (x == -1) return csitest::decision::points(0.5);
+		return x == answer.integer_token("answer", INT64_MIN, INT64_MAX)
+			? csitest::decision::ac() : csitest::decision::wa("square");
+	});
+}`,
 	});
 	await draft("tool_test", {
 		tool: "validator",
