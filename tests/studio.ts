@@ -82,15 +82,13 @@ try {
 	run("UPDATE problems SET published=21 WHERE id=1");
 	await page.goto(base + "/p/1000");
 	await page.getByRole("heading", { name: "旧题", exact: true }).waitFor();
-	const submitOld = async () => {
-		const number = Number(
+	const submitOld = async () =>
+		Number(
 			(await post("/p/1000", { version: 21, code: "int main(){}" }, 303))
 				.headers()
 				.location.split("/")
 				.pop(),
 		);
-		return one("SELECT id FROM jobs WHERE submission_number=?", number)!.id;
-	};
 	const history = await submitOld(),
 		queued = await submitOld();
 	run(
