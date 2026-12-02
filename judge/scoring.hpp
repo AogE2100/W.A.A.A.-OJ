@@ -15,12 +15,15 @@ struct Group {
 	std::vector<std::string> prerequisites;
 };
 
+enum class Details { none, first_failure, all };
+// The public spelling written to results and publish snapshots.
+const char* details_name(Details details);
+
 struct Policy {
 	std::string testset;
 	bool stop_on_failure = true;
-	bool show_failed_case = false;
+	Details show_details = Details::all;
 	bool show_performance = false;
-	bool show_cases = true;
 	double raw_maximum = 1;
 	std::vector<Group> groups;
 	std::map<std::string, std::string> case_groups;
