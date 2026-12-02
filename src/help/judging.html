@@ -140,7 +140,7 @@
 	<p>
 		使用 csitest 校验器时，验题和单点测试报告的「覆盖概览」显示各变量首次碰到上下界的测试点。
 		可用 <code>in.feature("zero", n == 0)</code> 统计自定义特征。用 <code>in.test_case</code> 包住每组的读取后，
-		维护者可按点号和组号下载这次运行中的组内输入。使用原版 testlib 时，具名变量和特征也会显示在报告中，<code>setTestCase(id)</code> 标记的输入可按原组号下载。
+		维护者可按点号和组号下载这次运行中的组内输入。组号按 <code>test_case</code> 的调用顺序从 1 开始。
 	</p>
 	<p>
 		编写 C++ 输入校验器可包含 <code>csitest.hpp</code>，在 <code>csitest::validate</code>
@@ -170,7 +170,7 @@
 		<code>csitest::testset()</code> 读取。
 		普通题可在 <code>evaluation</code> 下写 <code>groups: {small: [1, 2]}</code>，将 1、2 号点归入 small。
 		计分题沿用 <code>scoring.groups</code>，validator 读取的组名就是该组的 <code>id</code>。
-		validator 通过 <code>csitest::group()</code> 或原版 testlib 的 <code>validator.group()</code>
+		validator 通过 <code>csitest::group()</code>
 		读取当前点的组名，对未分组的点取得空串。
 	</p>
 	<p>

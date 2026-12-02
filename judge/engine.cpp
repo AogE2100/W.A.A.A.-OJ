@@ -125,7 +125,7 @@ void write_file(const fs::path& file, const std::string& content) {
 }
 
 Program build(Language lang, const fs::path& source, const fs::path& root,
-			  const fs::path& testlib = {}, const Json& files = nullptr, bool author_headers = false) {
+			  const Json& files = nullptr, bool author_headers = false) {
 	Box box(root);
 	const bool python_files = !files.is_null() && lang.source == "main.py";
 	if (files.is_null()) {
@@ -176,37 +176,6 @@ Program build(Language lang, const fs::path& source, const fs::path& root,
 			write_file(target, source_text);
 		}
 	}
-	if (!testlib.empty()) {
-		fs::copy_file(testlib, box.work / "upstream-testlib.h");
-		std::ofstream header(box.work / "testlib.h");
-		header.exceptions(std::ios::failbit | std::ios::badbit);
-		header << R"(#pragma once
-#include "upstream-testlib.h"
-namespace {
-struct WaaaTestlibLimits {
-	WaaaTestlibLimits() {
-		inf.maxFileSize = ouf.maxFileSize = ans.maxFileSize = size_t{8} << 30;
-		if (std::getenv("CATSILICIDE_POLYGON_REPORTS")) {
-			validator.setTestOverviewLogFileName("testlib-overview.log");
-			validator.setTestMarkupFileName("testlib-markup.bin");
-		} else if (std::getenv("CATSILICIDE_OBSERVE")) {
-			if (auto* request = std::fopen("testlib-observe", "wb")) std::fclose(request);
-		}
-		if (const char* name = std::getenv("CATSILICIDE_GROUP")) {
-			validator.setGroup(name);
-			checker.setGroup(name);
-			__testlib_group = name;
-		}
-		if (const char* name = std::getenv("CATSILICIDE_TESTSET")) {
-			validator.setTestset(name);
-			checker.setTestset(name);
-			__testlib_testset = name;
-		}
-	}
-} waaa_testlib_limits;
-}
-)";
-	}
 	if (lang.artifact == "classes")
 		fs::create_directory(box.work / "classes");
 	auto result = box.run(lang.compile, {30, 65, 1024, 64 * 1024, 128}, "/dev/null", root / "stdout",
@@ -254,7 +223,7 @@ Json checker_result(const Execution& r, const fs::path& root) {
 		if (r.exit_code == 2)
 			verdict = "PE";
 		if (r.exit_code == 7) {
-			std::ifstream report(root / "testlib-report");
+			std::ifstream report(root / "checker-report");
 			double points;
 			if (report >> points && std::isfinite(points) && points >= 0 &&
 				(report.eof() || std::isspace(report.peek())))
@@ -265,9 +234,9 @@ Json checker_result(const Execution& r, const fs::path& root) {
 }
 
 void keep_checker_report(const Box& box, const fs::path& root) {
-	auto file = box.work / "testlib-report";
+	auto file = box.work / "checker-report";
 	if (fs::is_regular_file(fs::symlink_status(file)) && fs::file_size(file) <= 65536)
-		fs::copy_file(file, root / "testlib-report");
+		fs::copy_file(file, root / "checker-report");
 }
 
 void bind_data(Box& box, const fs::path& dir, const std::map<std::string, fs::path>& files) {
@@ -290,7 +259,7 @@ Json check(const Program& checker, const fs::path& input, const fs::path& output
 		copy_artifact(feedback, box.work / "feedback");
 	else
 		fs::create_directory(box.work / "feedback");
-	auto r = box.run({"./checker", "/data/input", "/data/output", "/data/answer", "testlib-report"},
+	auto r = box.run({"./checker", "/data/input", "/data/output", "/data/answer", "checker-report"},
 					 {10, 21, 256, feedback.empty() ? 1024 : 8192, 32}, "/dev/null", root / "stdout",
 					 root / "stderr");
 	keep_checker_report(box, root);
@@ -358,7 +327,7 @@ Json execute_point(const Program& solution, const Task& task, const fs::path& in
 			copy_artifact(task.interactor->artifact, manager.work / task.interactor->lang.artifact);
 			bind_data(manager, dir / "manager-data", {{"input", current}, {"answer", answer}});
 			auto manage = task.interactor->lang.run;
-			manage.insert(manage.end(), {"/data/input", "output", "/data/answer", "testlib-report"});
+			manage.insert(manage.end(), {"/data/input", "output", "/data/answer", "checker-report"});
 			auto result = waaa::converse(participants, commands, limits, manager, manage, dir);
 			keep_checker_report(manager, dir / "interactor");
 			auto decision = checker_result(result.interactor, dir / "interactor");
@@ -448,7 +417,7 @@ Json judge(const Json& request, const fs::path& root) {
 	Json result = Json::object();
 	if (mode != "answers") {
 		contestant = build(contestant_language(request.at("language")), request.value("source", ""), root / "compile",
-						   {}, request.value("files", Json(nullptr)));
+						   request.value("files", Json(nullptr)));
 		result["compile"] = record(contestant->build);
 		if (contestant->build.status != "OK") {
 			result["verdict"] = contestant->build.status == "JE" ? "JE" : "CE";
@@ -463,7 +432,7 @@ Json judge(const Json& request, const fs::path& root) {
 		}
 	}
 	auto checker = build(published_tool(request, "cpp"), request.at("checker").get<std::string>(),
-						 root / "checker-build", request.value("testlib", ""), nullptr, true);
+						 root / "checker-build", nullptr, true);
 	result["checkerBuild"] = record(checker.build);
 	if (checker.build.status != "OK") {
 		result["verdict"] = "JE";
@@ -481,7 +450,7 @@ Json judge(const Json& request, const fs::path& root) {
 	if (request.contains("interactor")) {
 		task.interactor = build(published_tool(request, request.value("interactorLanguage", "cpp")),
 								request.at("interactor").get<std::string>(),
-								root / "interactor-build", request.value("testlib", ""), nullptr, true);
+								root / "interactor-build", nullptr, true);
 		result["interactorBuild"] = record(task.interactor->build);
 		if (task.interactor->build.status != "OK") {
 			result["verdict"] = "JE";
@@ -712,7 +681,7 @@ std::vector<std::string> validator_arguments(const std::string& group) {
 	return {"--group", group};
 }
 
-Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, bool trial) {
+Json verify_draft(Json& draft, const fs::path& root, bool trial) {
 	const auto store = root.parent_path().parent_path() / "points";
 	Json rows = Json::array();
 	auto row = [&](const std::string& program, const std::string& point, const std::string& expected,
@@ -757,9 +726,8 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, boo
 			"在「出题程序」添加参考解，例如用途选「预期错误解」（WA）。也可使用预期 RE、TLE、PE 或 POINTS 的解。");
 	if (!rows.empty())
 		return report(false);
-	const auto legacy = fs::is_regular_file(vendor / "testlib.h") ? vendor / "testlib.h" : fs::path{};
 	auto checker = build(author_language("cpp"), checker_source(draft, root), root / "checker-build",
-						 legacy, nullptr, true);
+						 nullptr, true);
 	if (checker.build.status != "OK") {
 		row("checker", "编译", "OK", checker.build.status,
 			read_file(root / "checker-build/stderr", 2048));
@@ -784,7 +752,7 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, boo
 			}
 		}
 		auto program = build(author_language(p.at("language").get<std::string>()), dir / "source", dir / "build",
-							 files.is_null() ? legacy : fs::path{}, files, true);
+							 files, true);
 		if (program.build.status != "OK") {
 			row(id, "编译", "OK", program.build.status, read_file(dir / "build/stderr", 2048));
 			return report(false);
@@ -899,31 +867,10 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, boo
 		const auto& validator = bins.at("validator");
 		const auto group = policy.group_for(key);
 		const auto validator_args = validator_arguments(group);
-		bool upstream_reports = false;
 		auto valid = run_program(validator, dir / "input", dir / "validate", limits, validator_args,
 			[&](const fs::path& work) {
-				upstream_reports = fs::is_regular_file(fs::symlink_status(work / "testlib-observe"))
-					&& !fs::exists(fs::symlink_status(work / "catsilicide-observations"));
-				if (!upstream_reports) insights.collect(work / "catsilicide-observations", dir, key, point_number);
+				insights.collect(work / "catsilicide-observations", dir, key, point_number);
 			}, group);
-		if (upstream_reports) {
-			// Upstream copies the entire input history to serialize Markup. Keep its resource use
-			// outside the run that decides whether the input is valid.
-			const auto diagnostics = dir / "observations";
-			try {
-				Box box(diagnostics);
-				box.polygon_reports = true;
-				box.group = group;
-				auto diagnostic_limits = limits;
-				const auto max_markup = waaa::ValidatorReport::markup_limit(fs::file_size(dir / "input"));
-				diagnostic_limits.output_kib = std::max<int>(limits.output_kib, (max_markup + 1023) / 1024);
-				auto observed = run_in_box(box, validator, dir / "input", diagnostics, diagnostic_limits, validator_args);
-				if (observed.status == "OK") insights.collect_polygon(box.work, dir, key, point_number);
-				else insights.incomplete();
-			} catch (const std::runtime_error&) {
-				insights.incomplete();
-			}
-		}
 		if (valid.status != "OK") {
 			row("validator", key, "OK", valid.status == "RE" && !valid.signal && valid.exit_code != 70 ? "输入非法" : valid.status,
 				read_file(dir / "validate/stderr", 2048));
@@ -995,7 +942,7 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, boo
 				}
 				auto dir = task.passes > 1 ? run_root / ("pass-" + std::to_string(r["passes"].size()))
 										   : run_root;
-				auto stderr_file = dir / "check/testlib-report";
+				auto stderr_file = dir / "check/checker-report";
 				if (!fs::exists(stderr_file))
 					stderr_file = dir / "check/stderr";
 				if (fs::exists(stderr_file))
@@ -1045,9 +992,9 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, boo
 } // namespace
 
 Json evaluate_site_job(const std::string& kind, Json draft, const Json& payload, const fs::path& root,
-					   const fs::path& vendor, Json& verified) {
+					   Json& verified) {
 	if (kind == "verify" || kind == "trial") {
-		auto report = verify_draft(draft, root, vendor, kind == "trial");
+		auto report = verify_draft(draft, root, kind == "trial");
 		if (kind == "verify" && report.at("passed").get<bool>()) {
 			draft.erase("authorLibrary"); // Older drafts may carry the retired builtin checker pin.
 			draft["authorToolchain"] = author_profile;
@@ -1078,7 +1025,6 @@ Json evaluate_site_job(const std::string& kind, Json draft, const Json& payload,
 	} else {
 		request["authorToolchain"] = draft.at("authorToolchain");
 		request["checker"] = checker_source(draft, root).string();
-		if (fs::is_regular_file(vendor / "testlib.h")) request["testlib"] = (vendor / "testlib.h").string();
 		request["roles"] = draft.value("roles", 1);
 		request["passes"] = draft.value("passes", 1);
 		if (draft.at("programs").contains("interactor")) {
@@ -1109,7 +1055,7 @@ Json evaluate_site_job(const std::string& kind, Json draft, const Json& payload,
 		}
 	}
 	Json replay = request;
-	for (const char* key : {"source", "policy", "checker", "testlib", "interactor", "input"})
+	for (const char* key : {"source", "policy", "checker", "interactor", "input"})
 		if (request.contains(key)) {
 			fs::path source = request.at(key).get<std::string>();
 			auto name = std::string("frozen-") + key;

@@ -19,7 +19,7 @@ const sessions: APIRequestContext[] = [];
 function finishJob(id: number, expected: string) {
 	execFileSync(
 		process.env.OJ_JUDGE || path.resolve("judge/build/catsilicide"),
-		["worker-once", process.env.OJ_HOME!, path.resolve("vendor/testlib")],
+		["worker-once", process.env.OJ_HOME!],
 		{ timeout: 90000 },
 	);
 	assert.equal(

@@ -7,7 +7,7 @@ After=waaa-web.service isolate.service
 User=waaa
 Group=waaa
 WorkingDirectory=/var/www/oj/current/judge
-ExecStart=/var/www/oj/current/judge/bin/catsilicide worker /var/lib/waaa-oj /var/www/oj/current/judge/testlib
+ExecStart=/var/www/oj/current/judge/bin/catsilicide worker /var/lib/waaa-oj
 Restart=on-failure
 UMask=0077
 

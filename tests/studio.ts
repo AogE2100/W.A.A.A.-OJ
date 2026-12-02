@@ -91,7 +91,11 @@ try {
 		);
 	const history = await submitOld(),
 		queued = await submitOld();
-	run("UPDATE jobs SET state='done',result=? WHERE id=?", JSON.stringify({ verdict: "AC" }), history);
+	run(
+		"UPDATE jobs SET state='done',result=? WHERE submission_number=?",
+		JSON.stringify({ verdict: "AC" }),
+		history,
+	);
 	await post(
 		"/contests",
 		{ name: "锁版本", starts: 2e9, ends: 2e9 + 7200, freeze: 0, externalOpen: "0", problems: "1000" },
@@ -184,20 +188,20 @@ try {
 	assert.ok(download);
 	assert.equal(await (await page.request.get(download[1])).text(), "relay rules");
 	assert.equal(problem.d.time, 4);
-	const newJob = Number(
+	const newSubmission = Number(
 		(await post("/p/1000", { version: published, code: "int main(){}" }, 303))
 			.headers()
 			.location.split("/")
 			.pop(),
 	);
-	for (const [job, data, state] of [
+	for (const [submissionNumber, data, state] of [
 		[history, raw, "done"],
 		[queued, raw, "queued"],
-		[newJob, JSON.stringify(second), "queued"],
+		[newSubmission, JSON.stringify(second), "queued"],
 	] as const) {
 		const actual = one(
-			"SELECT j.state,v.data FROM jobs j JOIN versions v ON v.id=j.version WHERE j.id=?",
-			job,
+			"SELECT j.state,v.data FROM jobs j JOIN versions v ON v.id=j.version WHERE j.submission_number=?",
+			submissionNumber,
 		)!;
 		assert.equal(actual.state, state);
 		assert.equal(actual.data, data);

@@ -22,7 +22,7 @@ nodebin=$(node -p 'process.execPath')
 cp "$nodebin" "$oj/bin/node"
 cp "$(dirname "$nodebin")/../LICENSE" "$oj/bin/NODE-LICENSE"
 cp judge/build/catsilicide "$judge/bin/"
-cp -R vendor/testlib csitest/include csitest/checkers judge/presets "$judge/"
+cp -R csitest/include csitest/checkers judge/presets "$judge/"
 cp judge/install*toolchains.sh "$judge/"
 cp docs/releases.md "$oj/README.md"
 cp docs/releases.md "$judge/README.md"
@@ -34,7 +34,7 @@ trap 'kill "$web" 2>/dev/null || true; rm -rf "$work"' EXIT
 curl -fsS --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:18923/api/ | node -e '
 	let raw = ""; process.stdin.on("data", c => raw += c);
 	process.stdin.on("end", () => { if (JSON.parse(raw).page !== "home") process.exit(1); });'
-"$judge/bin/catsilicide" worker-once "$work/state" "$judge/testlib"
+"$judge/bin/catsilicide" worker-once "$work/state"
 kill "$web"
 wait "$web" || true
 trap 'rm -rf "$work"' EXIT

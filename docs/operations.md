@@ -58,4 +58,4 @@ printf '%s\n' "$restored"
 OJ_HOME="$restored" PORT=18081 oj/bin/node oj/server/web.ts
 ```
 
-保留 Web 终端，在第二个终端回到同一解包目录，用刚才打印的路径运行 `judge/bin/catsilicide worker /实际恢复目录 "$PWD/judge/testlib"`，浏览器访问回环地址的 18081 端口。正式恢复前还应核对归档时间、可执行程序版本和目标服务账号对持久目录的读写权限。
+保留 Web 终端，在第二个终端回到同一解包目录，用刚才打印的路径运行 `judge/bin/catsilicide worker /实际恢复目录`，浏览器访问回环地址的 18081 端口。正式恢复前还应核对归档时间、可执行程序版本和目标服务账号对持久目录的读写权限。
