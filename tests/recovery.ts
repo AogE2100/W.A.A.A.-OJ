@@ -9,7 +9,6 @@ import { setTimeout as delay } from "node:timers/promises";
 import { request, type APIRequestContext } from "playwright";
 
 const judge = path.resolve(process.env.OJ_JUDGE || "judge/build/catsilicide");
-const vendor = path.resolve("vendor/testlib");
 const temp = mkdtempSync(path.join(os.tmpdir(), "waaa-recovery-"));
 let home = path.join(temp, "site");
 process.env.OJ_HOME = home;
@@ -58,7 +57,7 @@ async function session() {
 	return { post, get };
 }
 function work() {
-	execFileSync(judge, ["worker-once", home, vendor], { timeout: 90000 });
+	execFileSync(judge, ["worker-once", home], { timeout: 90000 });
 }
 const square = '#include <stdio.h>\nint main(){int n; if(scanf("%d",&n)==1) printf("%d\\n",n*n);}';
 const password = "local-test-only";
@@ -140,7 +139,7 @@ try {
 		run("UPDATE jobs SET created=datetime(?,'unixepoch') WHERE id=?", startAt + 60 * minute, id);
 		assert.equal((await members[i].get(job)).j.state, "queued");
 		if (i === 0) {
-			activeWorker = spawn(judge, ["worker", home, vendor], { stdio: "inherit" });
+			activeWorker = spawn(judge, ["worker", home], { stdio: "inherit" });
 			const deadline = Date.now() + 60000;
 			while (true) {
 				const attempt = one("SELECT directory FROM judge_materials WHERE job=?", id);

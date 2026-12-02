@@ -10,8 +10,10 @@
 
 - `waaa-linux-x64.tar.gz` 包含 `oj/` 和 `judge/`。Web 和 worker 需要能访问同一个本地 SQLite 数据目录与测试文件。
 - `waaa-oj-linux-x64.tar.gz` 包含 Vue 构建结果、业务服务、Node 和生产依赖。运行 `OJ_HOME="$PWD/data" oj/bin/node oj/server/web.ts`，默认监听 127.0.0.1:8080。使用相同的 OJ_HOME 运行 `oj/bin/node oj/server/admin.ts 用户名` 可授予管理员权限。已有账号保留原密码，新账号从标准输入设置密码。单开 Web 可用题库及业务页面，评测作业等待 worker。
-- `catsilicide-<版本>-linux-x64.tar.gz` 包含原生程序、testlib、评分模板及工具链安装脚本。独立评测可运行 `judge/bin/catsilicide request.json 新的结果目录`。与 Web 配合时运行 `judge/bin/catsilicide worker "$PWD/data" "$PWD/judge/testlib"`。
+- `catsilicide-<版本>-linux-x64.tar.gz` 包含原生程序、csitest 出题库、评分模板及工具链安装脚本。独立评测可运行 `judge/bin/catsilicide request.json 新的结果目录`。与 Web 配合时运行 `judge/bin/catsilicide worker "$PWD/data"`。
 - `csitest-<版本>.tar.gz` 是平台无关的 C++20 出题库源码包，内含头文件、内置 checker 的规则和命令行入口、CMake 工程、用法和测试。解包后可直接将 `csitest/include` 加入头文件路径，或执行 `cmake -S csitest -B build && cmake --build build && (cd build && ctest --output-on-failure)`。
+
+从随包提供 testlib 的版本升级时，先核对草稿和历史版本中的出题程序。验题会编译草稿源码，正式提交和重评会编译绑定版本中的自定义 checker 及交互器。迁移办法与行为差异见[出题程序迁移说明](testlib-comparison.md#会影响题目结果的差异)。
 
 独立评测示例，在解包目录下执行。先完成下一节的评测机运行环境配置。
 

@@ -90,7 +90,7 @@ public:
 	}
 };
 
-bool process(Database& db, const fs::path& artifacts, const fs::path& vendor, int retention) {
+bool process(Database& db, const fs::path& artifacts, int retention) {
 	sqlite3_int64 submission, judgement;
 	std::string kind, data, payload;
 	{
@@ -134,7 +134,7 @@ bool process(Database& db, const fs::path& artifacts, const fs::path& vendor, in
 		}
 		auto body = Json::parse(payload);
 		auto draft = author_job ? body : data.empty() ? Json::object() : Json::parse(data);
-		result = evaluate_site_job(kind, std::move(draft), body, pattern, vendor, verified);
+		result = evaluate_site_job(kind, std::move(draft), body, pattern, verified);
 		if (!verified.is_null())
 			snapshot = verified.dump();
 	} catch (const std::exception& e) {
@@ -162,7 +162,7 @@ bool process(Database& db, const fs::path& artifacts, const fs::path& vendor, in
 	tx.commit();
 	return true;
 }
-bool process_selftest(Database& db, const fs::path& work, const fs::path& vendor) {
+bool process_selftest(Database& db, const fs::path& work) {
 	std::string token, limits, payload;
 	{
 		Query next(db, "SELECT token,limits,payload FROM selftests WHERE result IS NULL "
@@ -178,7 +178,7 @@ bool process_selftest(Database& db, const fs::path& work, const fs::path& vendor
 		fs::create_directory(work);
 		fs::permissions(work, fs::perms::owner_all);
 		Json verified;
-		result = evaluate_site_job("selftest", Json::parse(limits), Json::parse(payload), work, vendor, verified);
+		result = evaluate_site_job("selftest", Json::parse(limits), Json::parse(payload), work, verified);
 	} catch (const std::exception& e) {
 		std::cerr << "selftest: " << e.what() << '\n';
 		result = {{"verdict", "JE"}, {"detail", "评测基础设施或题目配置异常"}};
@@ -278,7 +278,7 @@ void expire(Database& db, const fs::path& artifacts) {
 
 } // namespace
 
-int run_worker(const fs::path& home, const fs::path& vendor, bool once) {
+int run_worker(const fs::path& home, bool once) {
 	// The kernel releases this lock even after SIGKILL.
 	int lock =
 		open((home / "native-worker.lock").c_str(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
@@ -299,7 +299,6 @@ int run_worker(const fs::path& home, const fs::path& vendor, bool once) {
 		throw std::invalid_argument("invalid OJ_RETENTION_DAYS");
 	const auto scratch = artifacts / "selftest-work";
 	fs::remove_all(scratch); // Discard an interrupted request before reusing the workspace.
-	const auto tool_dir = fs::absolute(vendor);
 	recover(db);
 	auto next_purge = std::chrono::steady_clock::now();
 	do {
@@ -307,8 +306,8 @@ int run_worker(const fs::path& home, const fs::path& vendor, bool once) {
 			expire(db, artifacts);
 			next_purge = std::chrono::steady_clock::now() + std::chrono::minutes(1);
 		}
-		const bool judged = process(db, artifacts, tool_dir, retention);
-		const bool tested = (!once || !judged) && process_selftest(db, scratch, tool_dir);
+		const bool judged = process(db, artifacts, retention);
+		const bool tested = (!once || !judged) && process_selftest(db, scratch);
 		if (!judged && !tested && !once)
 			std::this_thread::sleep_for(std::chrono::milliseconds(400));
 	} while (!once);

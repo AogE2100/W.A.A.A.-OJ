@@ -8,8 +8,12 @@ using Json = nlohmann::json;
 
 int main(int argc, char** argv) {
 	try {
-		if (argc == 4 && (std::string(argv[1]) == "worker" || std::string(argv[1]) == "worker-once"))
-			return run_worker(argv[2], argv[3], std::string(argv[1]) == "worker-once");
+		if (argc >= 2 && (std::string(argv[1]) == "worker" || std::string(argv[1]) == "worker-once")) {
+			// Installed service units from older releases pass an unused fourth argument.
+			if (argc != 3 && argc != 4)
+				throw std::runtime_error("usage: catsilicide worker|worker-once OJ_HOME");
+			return run_worker(argv[2], std::string(argv[1]) == "worker-once");
+		}
 		if (argc != 3)
 			throw std::runtime_error("usage: catsilicide REQUEST.json NEW_RESULT_DIRECTORY");
 		std::ifstream manifest(argv[1]);
@@ -19,7 +23,7 @@ int main(int argc, char** argv) {
 			if (object.contains(field))
 				object[field] = (base / object.at(field).get<std::string>()).string();
 		};
-		for (const char* field : {"source", "policy", "checker", "testlib", "interactor", "input"})
+		for (const char* field : {"source", "policy", "checker", "interactor", "input"})
 			resolve(request, field);
 		if (request.contains("files"))
 			for (auto& file : request.at("files")) resolve(file, "path");
