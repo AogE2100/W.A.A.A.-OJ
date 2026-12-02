@@ -81,7 +81,7 @@ int main() {
 		<li><b>其他正确解</b>：可以用不同语言或写法，确认其他正确做法也能通过；</li>
 		<li><b>更多错误解</b>：用来检查测试数据是否覆盖了边界情况、特殊性质和部分分；</li>
 		<li><b>自定义检查器</b>：内置规则不能满足需求时，可以自己写检查器，源码会随发布版本一起保存；</li>
-		<li><b>额外源文件</b>：如果程序需要额外的头文件，可以一起上传，编译时会和主文件放在一起使用。</li>
+		<li><b>额外源文件</b>：参考解（主标程、其他正确解、错误解）可以连同头文件一起上传；校验器、生成器、交互器只能上传单个源文件。</li>
 	</ul>
 	<p>下面是 A+B 题的生成器示例。最后一个参数是种子，生成的测试输入写到标准输出：</p>
 	<pre><code>#include "csitest.hpp"
@@ -95,8 +95,10 @@ int main(int argc, char** argv) {
 }</code></pre>
 	<p>
 		如果需要自定义检查器，在「检查器」页上传源码即可。回调会收到题目输入、选手输出和标准答案，你需要返回一个
-		<code>csitest::decision</code>（<code>ac()</code>、<code>wa()</code>、<code>pe()</code>、<code>fail()</code>
-		或用于计分的 <code>points()</code>）。
+		<code>csitest::decision</code>，例如 <code>csitest::decision::ac()</code>、
+		<code>csitest::decision::wa("答案不符")</code>、<code>csitest::decision::pe("格式不符")</code>、
+		<code>csitest::decision::fail("数据错误")</code>；计分题用
+		<code>csitest::decision::points(分数)</code>。
 	</p>
 
 	<h2 id="workflow">操作流程</h2>
@@ -107,8 +109,9 @@ int main(int argc, char** argv) {
 		<li><b>上传程序</b>：进入「出题程序」，上传准备好的源码，并为每份文件选择对应的用途。</li>
 		<li>
 			<b>准备测试数据</b>：进入「测试数据」，你可以编辑或上传单个测试点，也可以导入 ZIP 或生成测试点。生成命令每行写一条，格式是
-			<code>生成器 参数… 种子 &gt; 编号</code>，例如 <code>gen --n=10 42 &gt; 1</code>；<code>$</code>
-			会选取当前最小的空闲编号，<code>[7, 8]</code> 可以一次收取多个编号对应的文件。每个测试点都必须有输入，标准答案可以先留空，交给主标程生成。
+			<code>生成器 参数… 种子 &gt; 编号</code>，例如上面的 A+B 生成器只接受种子，就写
+			<code>gen 42 &gt; 1</code>；<code>$</code>
+			会选取当前最小的空闲编号，<code>[7, 8]</code> 可以一次收取多个编号对应的文件。每个测试点都必须有输入，标准答案可以先留空，交给主标程生成；如果是提交答案题且没有主标程，则每个测试点都必须填写标准答案，留空会导致验题失败。
 		</li>
 		<li>
 			<b>检查器与评分</b>：进入「检查器」，选择内置规则或上传自定义检查器。如果是计分题，需要在「评测配置」的 YAML 中填写
@@ -124,7 +127,7 @@ int main(int argc, char** argv) {
 		<li><b>校验器</b>是否通过了所有测试点的输入检查；如果没有通过，报告会给出行号、列号和原因；</li>
 		<li><b>预期错误解</b>是否按预期得到 WA 或部分分；如果错误解也拿到了 AC，报告会提示测试数据覆盖不足；</li>
 		<li><b>主标程与正确解</b>是否都拿到了 AC；</li>
-		<li><b>覆盖概览</b>中可以查看字段上下界的覆盖情况，以及 <code>feature()</code> 命中了哪些测试点。</li>
+		<li><b>覆盖概览</b>中可以查看字段上下界的覆盖情况，以及 <code>feature()</code> 首次命中的测试点；同一特征被多个点命中时只记录第一个。</li>
 	</ul>
 	<p>
 		修改草稿后，需要重新验题才能发布。如果只想检查某个测试点，可以点击该测试点所在行的「测试」，在这个点上运行全部参考解。验题通过后，点击「发布」即可。首次发布时，系统会从
@@ -146,8 +149,9 @@ int main(int argc, char** argv) {
 		</dd>
 		<dt>自定义检查器应该返回什么？</dt>
 		<dd>
-			返回 <code>decision::ac()</code>、<code>wa()</code>、<code>pe()</code>、<code>fail()</code> 或
-			<code>points(分数)</code>。退出码会由 csitest 生成，不要直接用 <code>return 0/1</code> 来代替判定。
+			返回 <code>csitest::decision::ac()</code>、<code>csitest::decision::wa("答案不符")</code>、
+			<code>csitest::decision::pe("格式不符")</code>、<code>csitest::decision::fail("数据错误")</code> 或
+			<code>csitest::decision::points(分数)</code>。退出码会由 csitest 生成，不要直接用 <code>return 0/1</code> 来代替判定。
 		</dd>
 		<dt>交互器怎么知道有几个角色？</dt>
 		<dd>
