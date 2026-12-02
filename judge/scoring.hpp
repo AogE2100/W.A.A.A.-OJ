@@ -16,6 +16,8 @@ struct Group {
 };
 
 enum class Details { none, first_failure, all };
+// The public spelling written to results and publish snapshots.
+const char* details_name(Details details);
 
 struct Policy {
 	std::string testset;

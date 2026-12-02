@@ -497,9 +497,7 @@ Json judge(const Json& request, const fs::path& root) {
 	checker.testset = policy.testset;
 	if (task.interactor) task.interactor->testset = policy.testset;
 	result["showPerformance"] = policy.show_performance;
-	result["showDetails"] = policy.show_details == waaa::Details::none
-								? "none"
-								: policy.show_details == waaa::Details::first_failure ? "first-failure" : "all";
+	result["showDetails"] = waaa::details_name(policy.show_details);
 	result["cases"] = Json::array();
 	std::string verdict = "AC";
 	unsigned index = 0;
@@ -822,6 +820,8 @@ Json verify_draft(Json& draft, const fs::path& root, const fs::path& vendor, boo
 			return report(false);
 		}
 	}
+	// The verified snapshot records the parsed visibility so the site never re-parses the YAML.
+	draft["showDetails"] = waaa::details_name(policy.show_details);
 	checker.testset = policy.testset;
 	for (auto& [id, bin] : bins) {
 		const auto& role = programs.at(id).at("role");

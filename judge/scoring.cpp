@@ -9,6 +9,17 @@
 namespace waaa {
 using Json = nlohmann::json;
 
+const char* details_name(Details details) {
+	switch (details) {
+	case Details::none:
+		return "none";
+	case Details::first_failure:
+		return "first-failure";
+	default:
+		return "all";
+	}
+}
+
 static void keys(const YAML::Node& map, std::set<std::string> allowed) {
 	if (!map.IsMap())
 		throw std::invalid_argument("expected a YAML mapping");

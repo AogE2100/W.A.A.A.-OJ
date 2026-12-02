@@ -326,6 +326,14 @@ int main(int argc,char** argv) {
 			job, report, snapshot = work("verify",draft)
 			self.assertTrue(report["passed"], report)
 			self.assertNotIn("authorLibrary", snapshot)
+			self.assertEqual(snapshot["showDetails"], "all")
+			# Flow-style YAML must be parsed by the judge and stored in the snapshot,
+			# so the site never has to re-parse the policy text.
+			flow = json.loads(json.dumps(draft))
+			flow["policy"] = "evaluation:\n    stop: first-failure\nfeedback: { showDetails: first-failure }\n"
+			_, flow_report, flow_snapshot = work("verify",flow)
+			self.assertTrue(flow_report["passed"], flow_report)
+			self.assertEqual(flow_snapshot["showDetails"], "first-failure")
 			problem = db.execute("INSERT INTO problems(rev,draft) VALUES(1,?)",(json.dumps(draft),)).lastrowid
 			version = db.execute("INSERT INTO versions(problem,rev,data,report) VALUES(?,1,?,?)",
 				(problem,json.dumps(snapshot),job)).lastrowid

@@ -1168,15 +1168,18 @@ function reportedDetails(raw: { showDetails?: unknown; showCases?: unknown; fail
 	if (raw.showCases === false) return raw.failedCase !== undefined ? "first-failure" : "none";
 	return "all";
 }
-// The pending page needs the same answer before the judge has written a result.
-function policyDetails(policy: unknown): Details {
+// Prefer the value the judge parsed at verification time; fall back for older snapshots.
+function policyDetails(draft: { showDetails?: unknown; policy?: unknown } | undefined): Details {
+	const parsed = draft?.showDetails;
+	if (parsed === "none" || parsed === "first-failure" || parsed === "all") return parsed;
+	const policy = draft?.policy;
 	if (typeof policy !== "string") return "all";
-	const explicit = /(^|\n)\s*showDetails:\s*['"]?(none|first-failure|all)['"]?\s*(?:#.*)?(?=\n|$)/.exec(
+	const explicit = /(?:^|[\s,{])showDetails\s*:\s*['"]?(none|first-failure|all)['"]?(?=[\s,}#]|$)/m.exec(
 		policy,
 	);
-	if (explicit) return explicit[2] as Details;
-	if (!/(^|\n)\s*showCases:\s*(false|off)\b/i.test(policy)) return "all";
-	return /(^|\n)\s*showFailedCase:\s*(true|on)\b/i.test(policy) ? "first-failure" : "none";
+	if (explicit) return explicit[1] as Details;
+	if (!/(?:^|[\s,{])showCases\s*:\s*(false|off)\b/i.test(policy)) return "all";
+	return /(?:^|[\s,{])showFailedCase\s*:\s*(true|on)\b/i.test(policy) ? "first-failure" : "none";
 }
 function reportedCases(raw: { cases?: unknown }, metrics: boolean) {
 	if (!Array.isArray(raw.cases)) return undefined;
@@ -1257,7 +1260,7 @@ routes.get(["/submit/:submission", "/jobs/:jid"], (req, res) => {
 					try {
 						const draft = JSON.parse(String(version.data));
 						// Only "all" draws the pending grid; none/first-failure stay invisible.
-						if (policyDetails(draft?.policy) !== "all") return undefined;
+						if (policyDetails(draft) !== "all") return undefined;
 						const cases = draft?.cases;
 						return cases && typeof cases === "object" ? Object.keys(cases).length : undefined;
 					} catch {
