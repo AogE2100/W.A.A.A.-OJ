@@ -532,7 +532,7 @@ int main(int argc, char** argv) {
 		allow_python3: "on",
 		policy: readFileSync("judge/presets/oi.yaml", "utf8")
 			.replace("stop: never", "stop: never\n    testset: qualifier")
-			.replace("showDetails: all", "showDetails: first-failure"),
+			.replace(/showDetails: \w+/, "showDetails: first-failure"),
 	});
 	await draft("program", {
 		role: "interactor",
